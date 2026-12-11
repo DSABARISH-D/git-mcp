@@ -1,0 +1,158 @@
+"""The only network boundary. Requests stay on the configured GitHub repository."""
+
+import re
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Literal
+
+import httpx
+
+from .models import Commit, CommitPage, RepositoryOverview
+
+DEFAULT_REPOSITORY = "DSABARISH-D/git-mcp"
+API_VERSION = "2026-03-10"
+
+
+class GitHubError(Exception):
+    """A short error suitable for the client, without HTTP bodies or credentials."""
+
+
+def validate_repository(name: str) -> str:
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9-]{0,38}/[a-zA-Z0-9_.-]{1,100}", name):
+        raise ValueError("Set GIT_MCP_REPO to owner/repository, e.g. DSABARISH-D/git-mcp.")
+    if name.split("/")[1] in {".", ".."}:
+        raise ValueError("A repository name cannot be a path segment of '.' or '..'.")
+    return name
+
+
+@asynccontextmanager
+async def connect(
+    repository: str = DEFAULT_REPOSITORY,
+    token: str | None = None,
+    *,
+    demo: bool = False,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> AsyncIterator["GitHub"]:
+    """Use one connection pool per server process. Demo mode always stays offline."""
+    if demo:
+        from .fixtures import DEMO_REPO, demo_response
+
+        repository, token = DEMO_REPO, None
+        transport = httpx.MockTransport(demo_response)
+
+    validate_repository(repository)
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": API_VERSION,
+        "User-Agent": "git-mcp-brief",
+    }
+    if token:
+        if not re.fullmatch(r"[!-~]+", token):
+            raise ValueError("GIT_MCP_TOKEN contains invalid characters.")
+        headers["Authorization"] = f"Bearer {token}"
+
+    async with httpx.AsyncClient(
+        headers=headers,
+        timeout=10.0,
+        follow_redirects=False,
+        transport=transport,
+    ) as client:
+        yield GitHub(repository, client, "demo" if demo else "github")
+
+
+class GitHub:
+    def __init__(
+        self, repository: str, client: httpx.AsyncClient, source: Literal["github", "demo"]
+    ) -> None:
+        self.repository = repository
+        self.source = source
+        self.client = client
+        self.base_url = f"https://api.github.com/repos/{repository}"
+
+    async def _get(self, path: str, **params: str | int) -> httpx.Response:
+        # Paths come from fixed endpoints. Query values are encoded by httpx.
+        try:
+            response = await self.client.get(self.base_url + path, params=params)
+        except httpx.TimeoutException:
+            raise GitHubError("GitHub timed out. Try again later.") from None
+        except httpx.RequestError:
+            raise GitHubError("Could not reach GitHub. Check your connection.") from None
+
+        status = response.status_code
+        if status == 200:
+            return response
+        limited = (
+            response.headers.get("x-ratelimit-remaining") == "0"
+            or "retry-after" in response.headers
+        )
+        if status == 429 or (status == 403 and limited):
+            raise GitHubError("GitHub rate limit reached. Wait before trying again.")
+        if status == 409 and path == "/commits":
+            try:
+                if response.json().get("message") == "Git Repository is empty.":
+                    return httpx.Response(200, json=[])
+            except (ValueError, AttributeError):
+                pass
+        messages = {
+            401: "GitHub rejected the token. Check GIT_MCP_TOKEN.",
+            403: "GitHub denied access. Check repository permissions.",
+            404: "Repository or ref not found, or access denied.",
+            422: "GitHub could not resolve the requested ref or parameters.",
+        }
+        if response.is_redirect:
+            raise GitHubError("Repository moved. Update GIT_MCP_REPO to the current name.")
+        raise GitHubError(messages.get(status, f"GitHub returned HTTP {status}."))
+
+    async def overview(self) -> RepositoryOverview:
+        response = await self._get("")
+        try:
+            data = response.json()
+            return RepositoryOverview(
+                repository=self.repository,
+                source=self.source,
+                url=f"https://github.com/{self.repository}",
+                description=data.get("description"),
+                default_branch=data["default_branch"],
+                visibility=data["visibility"],
+                language=data.get("language"),
+                stars=data["stargazers_count"],
+                forks=data["forks_count"],
+                pushed_at=data.get("pushed_at"),
+            )
+        except (ValueError, KeyError, TypeError, AttributeError):
+            raise GitHubError("GitHub returned invalid repository data.") from None
+
+    async def recent_commits(self, ref: str | None, limit: int, page: int) -> CommitPage:
+        params: dict[str, str | int] = {"per_page": limit, "page": page}
+        if ref is not None:
+            params["sha"] = ref
+        response = await self._get("/commits", **params)
+        try:
+            data = response.json()
+            if not isinstance(data, list):
+                raise ValueError
+            return CommitPage(
+                repository=self.repository,
+                source=self.source,
+                ref=ref,
+                page=page,
+                next_page=page + 1 if "next" in response.links else None,
+                commits=[self._commit(item) for item in data[:limit]],
+            )
+        except (ValueError, KeyError, TypeError, AttributeError):
+            raise GitHubError("GitHub returned invalid commit data.") from None
+
+    def _commit(self, item: dict) -> Commit:
+        details = item["commit"]
+        author = details.get("author") or {}
+        login = (item.get("author") or {}).get("login")
+        sha = item["sha"]
+        if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", sha):
+            raise ValueError
+        return Commit(
+            sha=sha,
+            subject=details["message"].partition("\n")[0].strip()[:200],
+            author=login or author.get("name") or "Unknown",
+            committed_at=(details.get("committer") or {}).get("date"),
+            url=f"https://github.com/{self.repository}/commit/{sha}",
+        )
