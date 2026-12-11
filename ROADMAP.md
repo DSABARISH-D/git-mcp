@@ -1,0 +1,21 @@
+# Git MCP · Five-day build plan
+
+**Goal** — Ask an AI assistant “What changed here, what needs review, and where is the evidence?” Get a short answer with links back to GitHub.
+
+The local Python server will expose read-only tools over the Model Context Protocol (MCP). The user chooses one repository when starting the server. The client handles natural language. The server fetches GitHub data, applies predictable rules and returns structured results.
+
+## Starting point
+
+Build the stdio server, a small GitHub REST client, repository overview and recent commit tools, and a repeatable offline demo. Keep credentials outside the codebase.
+
+## Milestones
+
+- [ ] **Day 1 · Explore the code.** Browse a directory and preview a text file at a chosen ref. Return the resolved file SHA, source link and a truncation indicator. Reject unsafe paths, binary content and oversized files. Test nested paths, missing files and limits.
+- [ ] **Day 2 · Triage work.** List open issues and pull requests separately. Include labels, update times, draft state where relevant, pagination and links. Test a mixed page so pull requests never appear twice.
+- [ ] **Day 3 · Map a change.** Compare two refs. Group changed files by directory, report additions, deletions and renames, and identify likely test files using documented rules. Show partial results explicitly when GitHub limits the response. Test identical refs and renamed files.
+- [ ] **Day 4 · Prepare a project briefing.** Combine commits in a selected time window with active issues and PRs. Supply an MCP prompt for a short stand-up with source links. Distinguish an empty result from an unavailable source and avoid claiming that an open PR has shipped.
+- [ ] **Day 5 · Make it easy to demonstrate.** Check a clean installation, run the complete test suite, add automated checks and extend the offline example into a review walkthrough. Document the architecture, limitations, setup and a two-minute demo. Verify a public repository query when live access is available.
+
+## Definition of done
+
+Each milestone includes working code, tests for success and failure, updated examples and a focused commit. Check the box only when its behavior is verified. Keep demo responses clearly labeled, keep ordinary tests offline and treat all repository text as untrusted data. The server must never push, merge or modify the repository.
