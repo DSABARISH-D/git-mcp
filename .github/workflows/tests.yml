@@ -38,4 +38,4 @@ jobs:
           GIT_MCP_TOKEN: ${{ github.token }}
         run: |
           cd "$RUNNER_TEMP"
-          git-mcp-demo --live
+          git-mcp-demo --live --preview git_mcp/server.py

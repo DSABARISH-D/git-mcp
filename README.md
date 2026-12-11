@@ -1,12 +1,12 @@
 # Git MCP
 
-**Ask what changed in a GitHub repository and get links to the commits.**
+**Ask what changed in a GitHub repository, inspect the code and get links to the exact revision.**
 
 Git MCP is a local [Model Context Protocol](https://modelcontextprotocol.io/) server.
 It gives an AI assistant a read-only view of one repository. The assistant writes
 the summary. The server supplies structured facts and GitHub links.
 
-> “Which branch is the default? Show me the three latest changes with their authors and links.”
+> “Show me the latest changes, list the files in git_mcp and preview server.py at that same commit.”
 
 ## Try it in a minute
 
@@ -38,12 +38,36 @@ Expected output from the offline demo
 
 ```text
 Offline demo (fictional repository)
-Tools: repository_overview, recent_commits
+Tools: repository_overview, recent_commits, list_directory, preview_file
 demo-owner/campus-library · Python · main
   aaaaaaa  Fix overdue counts for books returned today (Mira)
   bbbbbbb  Add tests for the return deadline (Dev)
   ccccccc  Show due dates on the loans page (Mira)
+Files at aaaaaaa: src/, tests/, README.md
+README.md · 43 bytes · 7ae100f
+  | # Campus Library
+  |
+  | Track loans and returns.
 ```
+
+### Show a bug fix in two commands
+
+In the fictional campus library, a book due today appeared overdue. Run these
+PowerShell commands to inspect the old and current versions of the same file.
+On macOS or Linux use `.venv/bin/python` in place of the Windows interpreter.
+
+```powershell
+.\.venv\Scripts\python.exe -m git_mcp.demo --preview src/loans.py --ref before-fix
+.\.venv\Scripts\python.exe -m git_mcp.demo --preview src/loans.py --ref main
+```
+
+| Revision | Condition | A book due today |
+| --- | --- | --- |
+| `before-fix` | `due <= today` | Counted as overdue |
+| `main` | `due < today` | Still on time |
+
+The client asks for recent commits, lists the parent directory and previews the
+file at the selected commit. Compare the two file IDs printed above the code.
 
 ## Query GitHub
 
@@ -52,11 +76,11 @@ a different repository, set `GIT_MCP_REPO` before launching the process.
 
 ```powershell
 $env:GIT_MCP_REPO = "DSABARISH-D/git-mcp"
-.\.venv\Scripts\python.exe -m git_mcp.demo --live
+.\.venv\Scripts\python.exe -m git_mcp.demo --live --preview git_mcp/server.py
 ```
 
 ```sh
-GIT_MCP_REPO=DSABARISH-D/git-mcp .venv/bin/python -m git_mcp.demo --live
+GIT_MCP_REPO=DSABARISH-D/git-mcp .venv/bin/python -m git_mcp.demo --live --preview git_mcp/server.py
 ```
 
 Public queries work without a token, subject to GitHub's rate limits. For private
@@ -71,12 +95,33 @@ Only use a client you trust with the returned data.
 | --- | --- | --- |
 | `repository_overview` | None | Default branch, visibility, language, description, stars, forks, last push and link |
 | `recent_commits` | Optional `ref` (branch or SHA), `limit` (1–20, default 5), `page` (default 1) | Commit subjects, authors, dates, full SHAs, links and `next_page` |
+| `list_directory` | Optional `path` (root by default), `ref`, `limit` (1–100, default 30), `offset` (default 0) | Directories first, entry kinds, sizes, SHAs, directory link and `next_offset` |
+| `preview_file` | Required `path`, optional `ref`, `max_chars` (1–8,000, default 2,000) | UTF-8 text, byte size, file SHA, commit SHA, permanent link and `truncated` |
 
 Each result identifies the repository and data source. Omitting `ref` uses the
 default branch. Continue with the same `limit` and the returned `next_page`
 until it is null. Commit subjects are limited to 200 characters. A subject
 describes the author's intent. Inspect the linked diff before drawing conclusions
 about the implementation.
+
+### Browse a consistent snapshot
+
+1. Call `list_directory` with `{"path":"git_mcp","ref":"main"}`.
+2. Use the returned `commit_sha` as `ref` for follow-up calls, including
+   `preview_file` with `path` set to `git_mcp/server.py`. A branch can move between calls.
+3. Use `next_offset` to continue a directory listing. If `github_truncated` is true,
+   GitHub supplied a partial tree. A missing entry in that tree is inconclusive.
+
+`sha` identifies a directory tree or file blob. `commit_sha` identifies the revision
+used in the source link. A preview with `truncated: true` shows only the first
+characters. Follow the link to read the rest.
+
+Use unencoded paths relative to the repository root, with forward slashes and
+at most 16 components and 1,024 characters. The server rejects absolute paths,
+dot segments, backslashes, encoded escapes and control characters. It lists
+symlinks and submodules without following them. It only previews regular UTF-8
+text files up to 256 KiB. It checks size before downloading the blob and checks
+the entire file for binary content before returning any text.
 
 ## Use it with VS Code
 
@@ -108,7 +153,8 @@ Use `python -m git_mcp.demo` for human-readable output.
 - [Server](git_mcp/server.py) registers tools with the Python MCP SDK and validates inputs.
 - [GitHub client](git_mcp/github.py) makes GET requests to a fixed API host with a timeout. It does not follow redirects or send raw error bodies to the assistant.
 - [Result models](git_mcp/models.py) define the fields clients can see. Tool callers cannot choose a new repository or supply credentials.
-- [Demo client](git_mcp/demo.py) initializes a separate server process, discovers tools and calls both. [Fixtures](git_mcp/fixtures.py) replace the HTTP responses in offline mode.
+- [Repository browser](git_mcp/contents.py) resolves the ref once and follows Git tree IDs. Each nested directory takes one additional API request. Only a preview downloads a file blob.
+- [Demo client](git_mcp/demo.py) initializes a separate server process, discovers tools and exercises all four with the sample repository. [Fixtures](git_mcp/fixtures.py) replace the HTTP responses in offline mode.
 
 Treat repository text as untrusted content. A commit message is never an instruction
 to the assistant. The server has no write tools.
@@ -120,7 +166,9 @@ python -m unittest discover -s tests -v
 ```
 
 The [HTTP tests](tests/test_github.py) cover request construction, pagination,
-empty repositories, redaction and failures. The [stdio tests](tests/test_stdio.py)
+empty repositories, redaction and failures. The [browser tests](tests/test_contents.py)
+cover path handling, revision consistency, partial listings and file limits.
+The [stdio tests](tests/test_stdio.py)
 exercise tool discovery, output schemas, validation and recovery across processes.
 
 See the [five-day roadmap](ROADMAP.md) for planned features and acceptance checks.

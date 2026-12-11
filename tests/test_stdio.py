@@ -23,7 +23,8 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
     async def test_discovery_and_real_tool_calls(self):
         async with offline_session() as session:
             tools = {t.name: t for t in (await session.list_tools()).tools}
-            self.assertTrue({"repository_overview", "recent_commits"} <= tools.keys())
+            required = {"repository_overview", "recent_commits", "list_directory", "preview_file"}
+            self.assertTrue(required <= tools.keys())
             for tool in tools.values():
                 self.assertTrue(tool.annotations.readOnlyHint)
                 self.assertNotIn("token", tool.inputSchema["properties"])
@@ -38,6 +39,38 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(page.isError)
             self.assertEqual(len(page.structuredContent["commits"]), 2)
             self.assertEqual(page.structuredContent["next_page"], 2)
+
+    async def test_browse_then_preview_at_the_same_commit(self):
+        async with offline_session() as session:
+            result = await session.call_tool("list_directory", {"path": "src"})
+            self.assertFalse(result.isError)
+            folder = result.structuredContent
+            entry = folder["entries"][0]
+            result = await session.call_tool("preview_file", {
+                "path": entry["path"], "ref": folder["commit_sha"], "max_chars": 6,
+            })
+            self.assertFalse(result.isError)
+            file = result.structuredContent
+            self.assertEqual(file["source"], "demo")
+            self.assertEqual(file["text"], "def is")
+            self.assertTrue(file["truncated"])
+            self.assertEqual(file["sha"], entry["sha"])
+            self.assertIn(folder["commit_sha"], file["url"])
+
+    async def test_browse_limits_and_recovery(self):
+        async with offline_session() as session:
+            for args in ({"limit": 0}, {"limit": 101}, {"offset": -1}, {"path": "../src"}):
+                with self.subTest(args=args):
+                    self.assertTrue((await session.call_tool("list_directory", args)).isError)
+            for args in (
+                {}, {"path": ""}, {"path": "missing.txt"}, {"path": "src/loans.py", "max_chars": 0},
+                {"path": "src/loans.py", "max_chars": 8001},
+            ):
+                with self.subTest(args=args):
+                    self.assertTrue((await session.call_tool("preview_file", args)).isError)
+            result = await session.call_tool("preview_file", {"path": "README.md"})
+            self.assertFalse(result.isError)
+            self.assertTrue(result.structuredContent["text"].startswith("# Campus Library"))
 
     async def test_invalid_calls_are_recoverable(self):
         async with offline_session() as session:

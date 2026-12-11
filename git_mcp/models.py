@@ -35,3 +35,30 @@ class CommitPage(RepositoryResult):
     page: int
     next_page: int | None
     commits: list[Commit]
+
+
+class DirectoryEntry(BaseModel):
+    path: str
+    kind: Literal["file", "directory", "symlink", "submodule"]
+    sha: str
+    size_bytes: int | None
+
+
+class Snapshot(RepositoryResult):
+    ref: str | None
+    commit_sha: str
+    path: str
+    sha: str
+    url: str
+    truncated: bool
+
+
+class DirectoryListing(Snapshot):
+    entries: list[DirectoryEntry]
+    next_offset: int | None
+    github_truncated: bool
+
+
+class FilePreview(Snapshot):
+    size_bytes: int
+    text: str

@@ -10,7 +10,7 @@ Build the stdio server, a small GitHub REST client, repository overview and rece
 
 ## Milestones
 
-- [ ] **Day 1 · Explore the code.** Browse a directory and preview a text file at a chosen ref. Return the resolved file SHA, source link and a truncation indicator. Reject unsafe paths, binary content and oversized files. Test nested paths, missing files and limits.
+- [x] **Day 1 · Explore the code.** `list_directory` and `preview_file` return permanent source links and Git object IDs at a chosen revision. Both flag partial output. [Tests](tests/test_contents.py) cover nested folders, missing paths, binary content and size limits. Try the [sample bug fix](README.md#show-a-bug-fix-in-two-commands).
 - [ ] **Day 2 · Triage work.** List open issues and pull requests separately. Include labels, update times, draft state where relevant, pagination and links. Test a mixed page so pull requests never appear twice.
 - [ ] **Day 3 · Map a change.** Compare two refs. Group changed files by directory, report additions, deletions and renames, and identify likely test files using documented rules. Show partial results explicitly when GitHub limits the response. Test identical refs and renamed files.
 - [ ] **Day 4 · Prepare a project briefing.** Combine commits in a selected time window with active issues and PRs. Supply an MCP prompt for a short stand-up with source links. Distinguish an empty result from an unavailable source and avoid claiming that an open PR has shipped.

@@ -17,6 +17,12 @@ class GitHubError(Exception):
     """A short error suitable for the client, without HTTP bodies or credentials."""
 
 
+def checked_sha(value: str) -> str:
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", value):
+        raise ValueError("Invalid Git object SHA.")
+    return value
+
+
 def validate_repository(name: str) -> str:
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9-]{0,38}/[a-zA-Z0-9_.-]{1,100}", name):
         raise ValueError("Set GIT_MCP_REPO to owner/repository, e.g. DSABARISH-D/git-mcp.")
@@ -96,7 +102,7 @@ class GitHub:
         messages = {
             401: "GitHub rejected the token. Check GIT_MCP_TOKEN.",
             403: "GitHub denied access. Check repository permissions.",
-            404: "Repository or ref not found, or access denied.",
+            404: "Repository, ref or object not found, or access denied.",
             422: "GitHub could not resolve the requested ref or parameters.",
         }
         if response.is_redirect:
@@ -122,7 +128,7 @@ class GitHub:
         except (ValueError, KeyError, TypeError, AttributeError):
             raise GitHubError("GitHub returned invalid repository data.") from None
 
-    async def recent_commits(self, ref: str | None, limit: int, page: int) -> CommitPage:
+    async def _commit_list(self, ref: str | None, limit: int, page: int) -> tuple[list, bool]:
         params: dict[str, str | int] = {"per_page": limit, "page": page}
         if ref is not None:
             params["sha"] = ref
@@ -131,13 +137,20 @@ class GitHub:
             data = response.json()
             if not isinstance(data, list):
                 raise ValueError
+            return data[:limit], "next" in response.links
+        except (ValueError, TypeError):
+            raise GitHubError("GitHub returned invalid commit data.") from None
+
+    async def recent_commits(self, ref: str | None, limit: int, page: int) -> CommitPage:
+        data, has_next = await self._commit_list(ref, limit, page)
+        try:
             return CommitPage(
                 repository=self.repository,
                 source=self.source,
                 ref=ref,
                 page=page,
-                next_page=page + 1 if "next" in response.links else None,
-                commits=[self._commit(item) for item in data[:limit]],
+                next_page=page + 1 if has_next else None,
+                commits=[self._commit(item) for item in data],
             )
         except (ValueError, KeyError, TypeError, AttributeError):
             raise GitHubError("GitHub returned invalid commit data.") from None
@@ -146,9 +159,7 @@ class GitHub:
         details = item["commit"]
         author = details.get("author") or {}
         login = (item.get("author") or {}).get("login")
-        sha = item["sha"]
-        if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", sha):
-            raise ValueError
+        sha = checked_sha(item["sha"])
         return Commit(
             sha=sha,
             subject=details["message"].partition("\n")[0].strip()[:200],
@@ -156,3 +167,25 @@ class GitHub:
             committed_at=(details.get("committer") or {}).get("date"),
             url=f"https://github.com/{self.repository}/commit/{sha}",
         )
+
+    async def resolve_ref(self, ref: str | None) -> tuple[str, str]:
+        """Resolve once so a moving branch cannot mix data from different commits."""
+        commits, _ = await self._commit_list(ref, 1, 1)
+        if not commits:
+            raise GitHubError("No commits to browse at this ref.")
+        head = commits[0]
+        try:
+            return checked_sha(head["sha"]), checked_sha(head["commit"]["tree"]["sha"])
+        except (ValueError, KeyError, TypeError):
+            raise GitHubError("GitHub returned invalid commit data.") from None
+
+    async def git_object(self, kind: Literal["trees", "blobs"], sha: str) -> dict:
+        """Only a validated object ID goes into the URL, never a user-supplied path."""
+        try:
+            response = await self._get(f"/git/{kind}/{checked_sha(sha)}")
+            obj = response.json()
+            if isinstance(obj, dict) and obj.get("sha") == sha:
+                return obj
+        except ValueError:
+            pass
+        raise GitHubError("GitHub returned an invalid or mismatched Git object.")
