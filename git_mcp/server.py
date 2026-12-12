@@ -7,7 +7,7 @@ from mcp.server.fastmcp.server import Settings
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from . import comparison, contents
+from . import briefing, comparison, contents
 from .github import GitHub
 from .models import (
     ChangeMap,
@@ -15,6 +15,7 @@ from .models import (
     DirectoryListing,
     FilePreview,
     IssuePage,
+    ProjectBriefing,
     PullRequestPage,
     RepositoryOverview,
 )
@@ -22,6 +23,9 @@ from .models import (
 Ref = Annotated[str, Field(min_length=1, max_length=200)]
 PageSize = Annotated[int, Field(ge=1, le=20, strict=True)]
 PageNumber = Annotated[int, Field(ge=1, strict=True)]
+Since = Annotated[str | None, Field(description="Inclusive start with timezone, e.g. 2026-03-04T00:00:00Z.")]
+Until = Annotated[str | None, Field(description="Exclusive end with timezone, e.g. 2026-03-05T00:00:00Z.")]
+BriefingRef = Annotated[Ref | None, Field(description="Commit branch or SHA. Defaults to the default branch.")]
 
 
 def create_server(github: GitHub) -> FastMCP:
@@ -106,5 +110,28 @@ def create_server(github: GitHub) -> FastMCP:
         explicitly and cite the comparison URL. Likely tests are inferred from paths only.
         """
         return await comparison.compare_refs(github, base, head)
+
+    @server.tool(annotations=read_only)
+    async def project_briefing(
+        since: Since = None,
+        until: Until = None,
+        ref: BriefingRef = None,
+        limit: Annotated[int, Field(ge=1, le=10, strict=True)] = 3,
+    ) -> ProjectBriefing:
+        """Get linked commits in [since, until) and current open issues and PRs.
+        Use whole-second timestamps with a timezone. The default window is 48 hours.
+        Ref applies to commits only. Each section has its own status and item limit.
+        """
+        return await briefing.project_briefing(github, since, until, ref, limit)
+
+    @server.prompt()
+    async def standup(
+        since: Since = None, until: Until = None, ref: BriefingRef = None,
+    ) -> list[str]:
+        """Draft a short, linked stand-up from recent commits and currently open work.
+        Use ISO 8601 timestamps with a timezone or omit both for the last 48 hours.
+        """
+        report = await briefing.project_briefing(github, since, until, ref)
+        return [briefing.STANDUP_INSTRUCTIONS, report.model_dump_json(ensure_ascii=True)]
 
     return server

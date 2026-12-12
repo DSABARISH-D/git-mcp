@@ -151,13 +151,21 @@ class GitHub:
             raise GitHubError(f"GitHub returned invalid {resource} data.") from None
 
     async def _commit_list(
-        self, ref: str | None, limit: int, page: int
+        self, ref: str | None, limit: int, page: int, *,
+        since: str | None = None, until: str | None = None,
     ) -> tuple[list[dict], int | None]:
         filters = {"sha": ref} if ref is not None else {}
+        if since is not None:
+            filters["since"] = since
+        if until is not None:
+            filters["until"] = until
         return await self._list_page("/commits", limit, page, **filters)
 
-    async def recent_commits(self, ref: str | None, limit: int, page: int) -> CommitPage:
-        data, next_page = await self._commit_list(ref, limit, page)
+    async def recent_commits(
+        self, ref: str | None, limit: int, page: int, *,
+        since: str | None = None, until: str | None = None,
+    ) -> CommitPage:
+        data, next_page = await self._commit_list(ref, limit, page, since=since, until=until)
         try:
             return CommitPage(
                 repository=self.repository,

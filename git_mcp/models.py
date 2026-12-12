@@ -1,7 +1,7 @@
 """Small, explicit contracts for the structured results sent to MCP clients."""
 
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Generic, Literal, TypeVar
 
 from pydantic import AwareDatetime, BaseModel, Field, StrictBool
 
@@ -58,6 +58,24 @@ class IssuePage(RepositoryPage):
 
 class PullRequestPage(RepositoryPage):
     pull_requests: list[PullRequest]
+
+
+Item = TypeVar("Item", Commit, Issue, PullRequest)
+
+
+class BriefingSection(BaseModel, Generic[Item]):
+    status: Literal["ok", "empty", "partial", "unavailable"]
+    items: list[Item]
+    note: str | None = None
+
+
+class ProjectBriefing(RepositoryResult):
+    since: AwareDatetime
+    until: AwareDatetime
+    ref: str | None
+    commits: BriefingSection[Commit]
+    issues: BriefingSection[Issue]
+    pull_requests: BriefingSection[PullRequest]
 
 
 class DirectoryEntry(BaseModel):

@@ -1,4 +1,4 @@
-"""An MCP client for browsing code, comparing revisions and checking open work."""
+"""An MCP client for inspecting a repository and preparing a linked stand-up."""
 
 import argparse
 import asyncio
@@ -12,6 +12,12 @@ from mcp.client.stdio import stdio_client
 def printable(value: str) -> str:
     """Keep terminal control characters out of repository text."""
     return "".join(c if c.isprintable() else " " for c in value)
+
+
+def work_title(item: dict) -> str:
+    draft_labels = {True: " [draft]", False: " [open]", None: " [draft status unknown]"}
+    draft = draft_labels[item["draft"]] if "draft" in item else ""
+    return f"#{item['number']} {printable(item['title'])}{draft}"
 
 
 async def show_files(session: ClientSession, ref: str, path: str | None, live: bool) -> int:
@@ -51,7 +57,6 @@ async def show_files(session: ClientSession, ref: str, path: str | None, live: b
 
 async def show_triage(session: ClientSession, live: bool) -> int:
     status = 0
-    draft_labels = {True: " [draft]", False: " [open]", None: " [draft status unknown]"}
     for tool, field, heading in (
         ("list_open_issues", "issues", "Open issues"),
         ("list_open_pull_requests", "pull_requests", "Open pull requests"),
@@ -66,14 +71,44 @@ async def show_triage(session: ClientSession, live: bool) -> int:
         if not data[field]:
             print("  No entries on this page.")
         for item in data[field]:
-            draft = draft_labels[item["draft"]] if "draft" in item else ""
             labels = ", ".join(item["labels"]) or "no labels"
-            print(f"  #{item['number']} {printable(item['title'])}{draft}")
+            print(f"  {work_title(item)}")
             print(f"    {printable(labels)} · updated {item['updated_at']}")
             if live:
                 print(f"    {item['url']}")
         if data["next_page"] is not None:
             print(f"  Continue with {tool}(page={data['next_page']}, limit=5).")
+    return status
+
+
+async def show_standup(session: ClientSession, arguments: dict[str, str]) -> int:
+    result = await session.call_tool("project_briefing", arguments)
+    if result.isError:
+        print(printable(result.content[0].text), file=sys.stderr)
+        return 1
+    report = result.structuredContent
+    print(f"Stand-up · {report['repository']}")
+    ref = printable(report["ref"] or "default branch")
+    print(f"Commit window · {ref} · {report['since']} to {report['until']} (end excluded)")
+    status = 0
+    for key, heading in (
+        ("commits", "Commits in the window"),
+        ("issues", "Currently open issues"),
+        ("pull_requests", "Currently open pull requests"),
+    ):
+        section = report[key]
+        print(f"{heading} · {section['status']}")
+        if section["status"] == "unavailable":
+            status = 1
+        if section["note"]:
+            print(f"  {printable(section['note'])}")
+        for item in section["items"]:
+            if key == "commits":
+                print(f"  {item['sha'][:7]} {printable(item['subject'])}")
+            else:
+                print(f"  {work_title(item)}")
+            if report["source"] == "github":
+                print(f"    {item['url']}")
     return status
 
 
@@ -114,6 +149,7 @@ async def show_comparison(session: ClientSession, base: str, head: str, live: bo
 async def walkthrough(
     live: bool, path: str | None = None, ref: str | None = None, *,
     triage: bool = False, compare: tuple[str, str] | None = None,
+    standup: bool = False, since: str | None = None, until: str | None = None,
 ) -> int:
     env = {}
     args = ["-m", "git_mcp"]
@@ -128,6 +164,9 @@ async def walkthrough(
             tools = await session.list_tools()
             print("Live GitHub" if live else "Offline demo (fictional repository)")
             print("Tools:", ", ".join(t.name for t in tools.tools))
+            if standup:
+                options = {"ref": ref, "since": since, "until": until}
+                return await show_standup(session, {k: v for k, v in options.items() if v is not None})
             if compare:
                 return await show_comparison(session, compare[0], compare[1], live)
             if triage:
@@ -161,16 +200,24 @@ def main() -> None:
     parser.add_argument("--live", action="store_true", help="Use the configured GitHub repository.")
     parser.add_argument("--preview", metavar="PATH", help="Preview a file and list its directory.")
     parser.add_argument("--ref", help="Choose a branch or commit (try before-fix in the demo).")
+    parser.add_argument("--since", help="Inclusive stand-up start, e.g. 2026-03-04T00:00:00Z.")
+    parser.add_argument("--until", help="Exclusive stand-up end, e.g. 2026-03-05T00:00:00Z.")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--standup", action="store_true", help="Show recent commits and current open work.")
     mode.add_argument("--triage", action="store_true", help="Show current open issues and pull requests.")
     mode.add_argument("--compare", nargs=2, metavar=("BASE", "HEAD"),
                       help="Compare two branches or commits (try main review in the demo).")
     args = parser.parse_args()
+    if not args.standup and (args.since is not None or args.until is not None):
+        parser.error("Use --standup with --since or --until.")
+    if args.standup and args.preview is not None:
+        parser.error("Use --preview in code browsing mode.")
     if (args.triage or args.compare) and (args.preview is not None or args.ref is not None):
-        parser.error("--ref and --preview apply only to code browsing.")
+        parser.error("Use --ref and --preview outside triage and comparison modes.")
     compare = tuple(args.compare) if args.compare else None
     raise SystemExit(asyncio.run(
-        walkthrough(args.live, args.preview, args.ref, triage=args.triage, compare=compare)
+        walkthrough(args.live, args.preview, args.ref, triage=args.triage, compare=compare,
+                    standup=args.standup, since=args.since, until=args.until)
     ))
 
 

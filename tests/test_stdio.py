@@ -1,6 +1,7 @@
 """Launch a separate server process, then use the SDK's MCP client on its pipes."""
 
 import asyncio
+import json
 import sys
 import unittest
 from contextlib import asynccontextmanager
@@ -25,7 +26,7 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
             tools = {t.name: t for t in (await session.list_tools()).tools}
             required = {
                 "repository_overview", "recent_commits", "list_directory", "preview_file",
-                "list_open_issues", "list_open_pull_requests", "compare_refs",
+                "list_open_issues", "list_open_pull_requests", "compare_refs", "project_briefing",
             }
             self.assertTrue(required <= tools.keys())
             for tool in tools.values():
@@ -42,6 +43,34 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(page.isError)
             self.assertEqual(len(page.structuredContent["commits"]), 2)
             self.assertEqual(page.structuredContent["next_page"], 2)
+
+    async def test_standup_prompt_and_briefing_use_the_same_evidence(self):
+        async with offline_session() as session:
+            prompts = {p.name: p for p in (await session.list_prompts()).prompts}
+            arguments = prompts["standup"].arguments
+            self.assertEqual({a.name for a in arguments}, {"since", "until", "ref"})
+            self.assertTrue(all(not a.required and a.description for a in arguments))
+            for invalid in ({"limit": 0}, {"limit": 11}, {"ref": ""}, {"since": "2026-03-04"}):
+                with self.subTest(invalid=invalid):
+                    self.assertTrue((await session.call_tool("project_briefing", invalid)).isError)
+
+            args = {"since": "2026-03-05T00:00:00Z", "until": "2026-03-05T12:00:00Z", "ref": "review"}
+            result = await session.call_tool("project_briefing", args)
+            self.assertFalse(result.isError)
+            prompt = await session.get_prompt("standup", args)
+            instructions, evidence = prompt.messages
+            self.assertEqual(evidence.role, "user")
+            for phrase in ("untrusted", "Cite", "drafts", "Never claim they merged", "unavailable"):
+                self.assertIn(phrase, instructions.content.text)
+            report = json.loads(evidence.content.text)
+            self.assertEqual(report, result.structuredContent)
+            self.assertEqual(report["commits"]["items"][0]["sha"], "d" * 40)
+            self.assertTrue(report["pull_requests"]["items"][0]["draft"])
+
+            missing = await session.get_prompt("standup", {"ref": "missing"})
+            report = json.loads(missing.messages[1].content.text)
+            self.assertEqual(report["commits"]["status"], "unavailable")
+            self.assertEqual(report["issues"]["status"], "ok")
 
     async def test_compare_refs_over_stdio(self):
         async with offline_session() as session:

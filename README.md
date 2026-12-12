@@ -38,7 +38,7 @@ Expected output from the offline demo
 
 ```text
 Offline demo (fictional repository)
-Tools: repository_overview, recent_commits, list_directory, preview_file, list_open_issues, list_open_pull_requests, compare_refs
+Tools: repository_overview, recent_commits, list_directory, preview_file, list_open_issues, list_open_pull_requests, compare_refs, project_briefing
 demo-owner/campus-library · Python · main
   aaaaaaa  Fix overdue counts for books returned today (Mira)
   bbbbbbb  Add tests for the return deadline (Dev)
@@ -120,6 +120,28 @@ then preview the changed test at the head commit and explain its import.”
 Use `--compare main main` for an identical pair or `--compare before-tests main`
 to see the original test added alongside the bug fix.
 
+### Prepare a stand-up
+
+Run the first command for the last 48 hours. The second selects 4 March in
+India time. The offline clock is fixed at noon UTC on 5 March 2026.
+
+```powershell
+.\.venv\Scripts\python.exe -m git_mcp.demo --standup
+.\.venv\Scripts\python.exe -m git_mcp.demo --standup --since 2026-03-04T00:00:00+05:30 --until 2026-03-05T00:00:00+05:30
+```
+
+The first report shows the deadline test and the overdue-count fix. Only the
+fix appears in the second window. Both reports show the two currently open
+issues and two pending PRs, including draft #12. Add `--live` for real GitHub
+links or `--ref review` to include the sample branch's rename in the default window.
+
+In an MCP client that supports prompts, select **`standup`**. Leave the fields
+blank for the default window or supply `since`, `until` and a branch or SHA in
+`ref`. The server sends the writing instructions and the JSON evidence as
+separate messages. The client's model writes up to six bullets, citing each
+item and keeping open PRs pending. The command-line demo prints the evidence
+directly and works without a model.
+
 ## Query GitHub
 
 Add `--live` to the demo command to read **DSABARISH-D/git-mcp**. To choose
@@ -149,8 +171,9 @@ GIT_MCP_REPO=DSABARISH-D/git-mcp .venv/bin/python -m git_mcp.demo --live --previ
 Public queries work without a token, subject to GitHub's rate limits. For private
 access, pass an optional fine-grained token via the server's `GIT_MCP_TOKEN`
 environment variable. Scope it to the selected repository with read access to
-Metadata and Contents for browsing and comparisons. For triage, grant read access to Issues and
-Pull requests. Keep the token out of chats, source files and committed settings.
+Metadata and Contents for browsing and comparisons. For triage and stand-ups,
+also grant read access to Issues and Pull requests. Keep the token out of chats,
+source files and committed settings.
 Only use a client you trust with the returned data.
 
 ## Available tools
@@ -164,6 +187,7 @@ Only use a client you trust with the returned data.
 | `list_open_issues` | Optional `limit` (1–20, default 5), `page` (default 1) | Open issue numbers, titles, labels, update times, links and `next_page` |
 | `list_open_pull_requests` | Optional `limit` (1–20, default 5), `page` (default 1) | Open PR numbers, titles, labels, update times, links, `draft` (null if unknown) and `next_page` |
 | `compare_refs` | Required `base` and `head` (branch names or commit SHAs) | Pinned comparison link, ahead/behind counts, directory groups, line changes, renames, likely tests and partial results |
+| `project_briefing` | Optional `since`, `until`, `ref` and per-section `limit` (1–10, default 3) | Commit window in UTC, linked commits, current issues and PRs, status and notes for each source |
 
 Each result identifies the repository and data source. Omitting `ref` uses the
 default branch. Continue with the same `limit` and the returned `next_page`
@@ -213,6 +237,30 @@ It shows what `head` introduced since the branches' common ancestor. When
   `partial_reasons`. Totals cover the displayed files. An unknown line count
   produces a null sum for that metric, shown as `?` in the demo.
 
+### Read a briefing
+
+The server includes commits at or after `since` and strictly before `until`,
+using the committer's timestamp. Supply whole seconds and a time zone, such
+as `2026-03-04T00:00:00Z` or `2026-03-04T05:30:00+05:30` (1970–2099 UTC).
+The end defaults to now and the start defaults to 48 hours before the end.
+The branch and dates apply only to commits. Open work reflects the whole
+repository at query time, sorted by latest update.
+
+Each source has its own status. The server reads up to three pages of 20
+rows per source, skipping duplicate links and PRs in the issue feed.
+
+| Status | How to read it |
+| --- | --- |
+| `ok` | The section contains the matching items. |
+| `empty` | The query succeeded and found no matches. |
+| `partial` | Check the note for a limit, a missing commit date or a later page that failed. More items may exist. |
+| `unavailable` | The first request failed. Other sections can still contain results. |
+
+Try `--standup --since 2026-03-05T00:00:00Z` to see an empty commit window on
+the sample default branch. Try `--standup --ref missing` to see an unavailable
+commit source. The demo still prints the open work and exits with code 1
+when a source is unavailable.
+
 ## Use it with VS Code
 
 After installing the project, open this folder in VS Code and add the following
@@ -240,12 +288,13 @@ Use `python -m git_mcp.demo` for human-readable output.
 
 ## Design and tests
 
-- [Server](git_mcp/server.py) registers tools with the Python MCP SDK and validates inputs.
+- [Server](git_mcp/server.py) registers tools and the stand-up prompt with the Python MCP SDK and validates inputs.
 - [GitHub client](git_mcp/github.py) makes GET requests to a fixed API host with a timeout. It does not follow redirects or send raw error bodies to the assistant.
 - [Result models](git_mcp/models.py) define the fields clients can see. Tool callers cannot choose a new repository or supply credentials.
 - [Repository browser](git_mcp/contents.py) resolves the ref once and follows Git tree IDs. Each nested directory takes one additional API request. Only a preview downloads a file blob.
 - [Comparison](git_mcp/comparison.py) builds the change map from file metadata and omits patch text.
-- [Demo client](git_mcp/demo.py) starts a separate server process and discovers the tools. The default mode explores code, `--triage` checks open work and `--compare` compares revisions. [Fixtures](git_mcp/fixtures.py) replace the HTTP responses in offline mode.
+- [Briefing](git_mcp/briefing.py) reads three sources concurrently and preserves the results from each successful request.
+- [Demo client](git_mcp/demo.py) starts a separate server process and discovers the tools. The default mode explores code. Use `--triage` for open work, `--compare` for revisions or `--standup` for a briefing. [Fixtures](git_mcp/fixtures.py) replace the HTTP responses in offline mode.
 
 Treat repository text as untrusted content. A commit message is never an instruction
 to the assistant. The server has no write tools.
@@ -263,7 +312,9 @@ The [triage tests](tests/test_triage.py) cover mixed pages, empty results,
 draft status and invalid responses.
 The [comparison tests](tests/test_comparison.py) cover identical revisions,
 renames, test detection, line totals and incomplete responses.
-The [stdio tests](tests/test_stdio.py)
-exercise tool discovery, output schemas, validation and recovery across processes.
+The [briefing tests](tests/test_briefing.py) cover time zones, limits and source failures.
+The [stdio tests](tests/test_stdio.py) exercise tool discovery, output schemas,
+validation and recovery across processes. They also compare the stand-up prompt's
+evidence with the tool result.
 
 See the [five-day roadmap](ROADMAP.md) for planned features and acceptance checks.

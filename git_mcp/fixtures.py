@@ -6,6 +6,7 @@ import hashlib
 import httpx
 
 DEMO_REPO = "demo-owner/campus-library"
+DEMO_NOW = "2026-03-05T12:00:00Z"
 # The review branch extends main by one commit. All four revisions share a linear history.
 REVIEW, MAIN, BEFORE_FIX, BEFORE_TESTS = ("d" * 40, "a" * 40, "b" * 40, "c" * 40)
 REFS = {"review": REVIEW, "main": MAIN, "before-fix": BEFORE_FIX, "before-tests": BEFORE_TESTS}
@@ -150,6 +151,9 @@ def demo_response(request: httpx.Request) -> httpx.Response:
         if sha not in POSITION:
             return httpx.Response(422)
         history = COMMITS[POSITION[sha]:]
+        # The adapter sends UTC timestamps at second precision, just like the fixtures.
+        since = request.url.params.get("since")
+        until = request.url.params.get("until")
         return _page(request, [
             {
                 "sha": sha,
@@ -160,5 +164,6 @@ def demo_response(request: httpx.Request) -> httpx.Response:
                 },
             }
             for sha, login, title, date in history
+            if (since is None or date >= since) and (until is None or date <= until)
         ])
     return httpx.Response(404)
