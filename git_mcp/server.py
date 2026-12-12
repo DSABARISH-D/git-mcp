@@ -7,9 +7,10 @@ from mcp.server.fastmcp.server import Settings
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from . import contents
+from . import comparison, contents
 from .github import GitHub
 from .models import (
+    ChangeMap,
     CommitPage,
     DirectoryListing,
     FilePreview,
@@ -97,5 +98,13 @@ def create_server(github: GitHub) -> FastMCP:
         A null draft flag means GitHub omitted the status. Continue with next_page and the same limit.
         """
         return await github.list_open_pull_requests(limit, page)
+
+    @server.tool(annotations=read_only)
+    async def compare_refs(base: Ref, head: Ref) -> ChangeMap:
+        """Compare two branches or commit SHAs in this repository using GitHub's base...head view.
+        Group head changes since the common ancestor by directory. Report partial results
+        explicitly and cite the comparison URL. Likely tests are inferred from paths only.
+        """
+        return await comparison.compare_refs(github, base, head)
 
     return server

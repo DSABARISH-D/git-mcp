@@ -241,6 +241,18 @@ class GitHub:
         except (ValueError, KeyError, TypeError):
             raise GitHubError("GitHub returned invalid commit data.") from None
 
+    async def compare_commits(self, base_sha: str, head_sha: str) -> dict:
+        """The first page has the file list. Limit the unused commit history to one entry."""
+        try:
+            pair = f"{checked_sha(base_sha)}...{checked_sha(head_sha)}"
+            response = await self._get(f"/compare/{pair}", page=1, per_page=1)
+            data = response.json()
+            if data["base_commit"]["sha"] != base_sha:
+                raise ValueError
+            return data
+        except (ValueError, KeyError, TypeError):
+            raise GitHubError("GitHub returned invalid comparison data.") from None
+
     async def git_object(self, kind: Literal["trees", "blobs"], sha: str) -> dict:
         """Only a validated object ID goes into the URL, never a user-supplied path."""
         try:

@@ -34,12 +34,17 @@ jobs:
           python -m unittest discover -s "$GITHUB_WORKSPACE/tests" -v
           git-mcp-demo
           git-mcp-demo --triage
+          git-mcp-demo --compare main review
       - name: Read this repository through the MCP server
         if: github.event_name == 'push' && matrix.python == '3.12'
         env:
           GIT_MCP_REPO: ${{ github.repository }}
           GIT_MCP_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.before }}
         run: |
           cd "$RUNNER_TEMP"
           git-mcp-demo --live --preview git_mcp/server.py
           git-mcp-demo --live --triage
+          if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ && "$BASE_SHA" != "0000000000000000000000000000000000000000" ]]; then
+            git-mcp-demo --live --compare "$BASE_SHA" "$GITHUB_SHA"
+          fi

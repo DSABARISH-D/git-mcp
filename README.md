@@ -38,7 +38,7 @@ Expected output from the offline demo
 
 ```text
 Offline demo (fictional repository)
-Tools: repository_overview, recent_commits, list_directory, preview_file, list_open_issues, list_open_pull_requests
+Tools: repository_overview, recent_commits, list_directory, preview_file, list_open_issues, list_open_pull_requests, compare_refs
 demo-owner/campus-library · Python · main
   aaaaaaa  Fix overdue counts for books returned today (Mira)
   bbbbbbb  Add tests for the return deadline (Dev)
@@ -93,6 +93,33 @@ and use the returned page number until `next_page` is null. For example, in the
 offline demo, `list_open_issues(limit=1, page=1)` returns an empty list and
 `next_page=2`. Page 2 contains issue #11.
 
+### Compare two revisions
+
+The sample `review` branch renames a Python module. Which test needs a new import?
+
+```powershell
+.\.venv\Scripts\python.exe -m git_mcp.demo --compare main review
+```
+
+On macOS or Linux, run `.venv/bin/python -m git_mcp.demo --compare main review`.
+The comparison shows a rename with zero line changes in the module. The test
+replaces one line to import `src.returns`.
+
+```text
+demo-owner/campus-library · main...review · ahead
+1 ahead, 0 behind · merge base aaaaaaa
+Files shown 2 · +1 -1 · Renames 1 · Likely tests 1
+  src/  +0 -0
+    renamed  src/loans.py -> src/returns.py  +0 -0
+  tests/  +1 -1
+    modified  test_loans.py  +1 -1 [likely test]
+```
+
+Try asking your MCP client “Compare main to review. Show the renamed file,
+then preview the changed test at the head commit and explain its import.”
+Use `--compare main main` for an identical pair or `--compare before-tests main`
+to see the original test added alongside the bug fix.
+
 ## Query GitHub
 
 Add `--live` to the demo command to read **DSABARISH-D/git-mcp**. To choose
@@ -103,6 +130,18 @@ $env:GIT_MCP_REPO = "DSABARISH-D/git-mcp"
 .\.venv\Scripts\python.exe -m git_mcp.demo --live --preview git_mcp/server.py
 ```
 
+For a repeatable live example, compare the first two milestones of this project.
+The [GitHub comparison](https://github.com/DSABARISH-D/git-mcp/compare/6a9a2c534cc5c26faccbf6436dcfce25ab3f99a1...b7c226114eb55372d2235a4ca750c644743ee5e8)
+covers 10 files, including two test files, with 376 lines added and 34 removed.
+
+```powershell
+$base = "6a9a2c534cc5c26faccbf6436dcfce25ab3f99a1"
+$head = "b7c226114eb55372d2235a4ca750c644743ee5e8"
+.\.venv\Scripts\python.exe -m git_mcp.demo --live --compare $base $head
+```
+
+For a live file preview on macOS or Linux, run the following command.
+
 ```sh
 GIT_MCP_REPO=DSABARISH-D/git-mcp .venv/bin/python -m git_mcp.demo --live --preview git_mcp/server.py
 ```
@@ -110,7 +149,7 @@ GIT_MCP_REPO=DSABARISH-D/git-mcp .venv/bin/python -m git_mcp.demo --live --previ
 Public queries work without a token, subject to GitHub's rate limits. For private
 access, pass an optional fine-grained token via the server's `GIT_MCP_TOKEN`
 environment variable. Scope it to the selected repository with read access to
-Metadata and Contents for browsing. For triage, grant read access to Issues and
+Metadata and Contents for browsing and comparisons. For triage, grant read access to Issues and
 Pull requests. Keep the token out of chats, source files and committed settings.
 Only use a client you trust with the returned data.
 
@@ -124,6 +163,7 @@ Only use a client you trust with the returned data.
 | `preview_file` | Required `path`, optional `ref`, `max_chars` (1–8,000, default 2,000) | UTF-8 text, byte size, file SHA, commit SHA, permanent link and `truncated` |
 | `list_open_issues` | Optional `limit` (1–20, default 5), `page` (default 1) | Open issue numbers, titles, labels, update times, links and `next_page` |
 | `list_open_pull_requests` | Optional `limit` (1–20, default 5), `page` (default 1) | Open PR numbers, titles, labels, update times, links, `draft` (null if unknown) and `next_page` |
+| `compare_refs` | Required `base` and `head` (branch names or commit SHAs) | Pinned comparison link, ahead/behind counts, directory groups, line changes, renames, likely tests and partial results |
 
 Each result identifies the repository and data source. Omitting `ref` uses the
 default branch. Continue with the same `limit` and the returned `next_page`
@@ -149,6 +189,29 @@ dot segments, backslashes, encoded escapes and control characters. It lists
 symlinks and submodules without following them. It only previews regular UTF-8
 text files up to 256 KiB. It checks size before downloading the blob and checks
 the entire file for binary content before returning any text.
+
+### Read a change map
+
+`compare_refs` resolves both revisions to commit IDs and uses GitHub's
+[three-dot comparison](https://docs.github.com/en/pull-requests/reference/branches).
+It shows what `head` introduced since the branches' common ancestor. When
+`head` is behind `base`, the file list can be empty. Check `status`,
+`ahead_by` and `behind_by` to distinguish this case from identical revisions.
+
+- **Directories.** Each file belongs to its immediate parent folder. The root is
+  `.`. A rename counts once under its destination and retains `previous_path`.
+  Use `head_sha` to preview new content and `merge_base_sha` for the old path.
+- **Likely tests.** The server checks the reported path. It matches folders named
+  `test`, `tests`, `__tests__`, `spec` or `specs`, and filenames matching
+  `test_*.*`, `*_test.*`, `*.test.*` or `*.spec.*`, ignoring case. It also
+  recognizes Java and Kotlin files ending in `Test` or `Tests` before the extension,
+  with that exact capitalization. Fixtures in test folders can match too.
+- **Incomplete results.** GitHub's [comparison API](https://docs.github.com/en/rest/commits/commits#compare-two-commits)
+  returns up to 300 files on the first page. The tool sets `partial` at exactly
+  300 because additional files may exist. It also reports missing file lists,
+  incomplete rename details, missing line counts and explicit truncation in
+  `partial_reasons`. Totals cover the displayed files. An unknown line count
+  produces a null sum for that metric, shown as `?` in the demo.
 
 ## Use it with VS Code
 
@@ -181,7 +244,8 @@ Use `python -m git_mcp.demo` for human-readable output.
 - [GitHub client](git_mcp/github.py) makes GET requests to a fixed API host with a timeout. It does not follow redirects or send raw error bodies to the assistant.
 - [Result models](git_mcp/models.py) define the fields clients can see. Tool callers cannot choose a new repository or supply credentials.
 - [Repository browser](git_mcp/contents.py) resolves the ref once and follows Git tree IDs. Each nested directory takes one additional API request. Only a preview downloads a file blob.
-- [Demo client](git_mcp/demo.py) starts a separate server process and discovers the tools. The default mode explores code and `--triage` checks open work. [Fixtures](git_mcp/fixtures.py) replace the HTTP responses in offline mode.
+- [Comparison](git_mcp/comparison.py) builds the change map from file metadata and omits patch text.
+- [Demo client](git_mcp/demo.py) starts a separate server process and discovers the tools. The default mode explores code, `--triage` checks open work and `--compare` compares revisions. [Fixtures](git_mcp/fixtures.py) replace the HTTP responses in offline mode.
 
 Treat repository text as untrusted content. A commit message is never an instruction
 to the assistant. The server has no write tools.
@@ -197,6 +261,8 @@ empty repositories, redaction and failures. The [browser tests](tests/test_conte
 cover path handling, revision consistency, partial listings and file limits.
 The [triage tests](tests/test_triage.py) cover mixed pages, empty results,
 draft status and invalid responses.
+The [comparison tests](tests/test_comparison.py) cover identical revisions,
+renames, test detection, line totals and incomplete responses.
 The [stdio tests](tests/test_stdio.py)
 exercise tool discovery, output schemas, validation and recovery across processes.
 

@@ -6,11 +6,16 @@ import hashlib
 import httpx
 
 DEMO_REPO = "demo-owner/campus-library"
+# The review branch extends main by one commit. All four revisions share a linear history.
+REVIEW, MAIN, BEFORE_FIX, BEFORE_TESTS = ("d" * 40, "a" * 40, "b" * 40, "c" * 40)
+REFS = {"review": REVIEW, "main": MAIN, "before-fix": BEFORE_FIX, "before-tests": BEFORE_TESTS}
 COMMITS = [
-    ("a" * 40, "Mira", "Fix overdue counts for books returned today", "2026-03-04T09:00:00Z"),
-    ("b" * 40, "Dev", "Add tests for the return deadline", "2026-03-03T13:00:00Z"),
-    ("c" * 40, "Mira", "Show due dates on the loans page", "2026-03-02T10:15:00Z"),
+    (REVIEW, "Dev", "Rename the loans module and update its test", "2026-03-05T09:00:00Z"),
+    (MAIN, "Mira", "Fix overdue counts for books returned today", "2026-03-04T09:00:00Z"),
+    (BEFORE_FIX, "Dev", "Add tests for the return deadline", "2026-03-03T13:00:00Z"),
+    (BEFORE_TESTS, "Mira", "Show due dates on the loans page", "2026-03-02T10:15:00Z"),
 ]
+POSITION = {row[0]: index for index, row in enumerate(COMMITS)}
 
 README = b"# Campus Library\n\nTrack loans and returns.\n"
 
@@ -38,10 +43,11 @@ ISSUES = [
 ]
 
 
-def _snapshot(index: int) -> tuple[str, dict[str, dict]]:
+def _snapshot(revision: str) -> tuple[str, dict[str, dict]]:
     """Use distinct file revisions so comparing two demo commits is meaningful."""
-    revision = "<" if index == 0 else "<="
-    code = f"def is_overdue(due, today):\n    return due {revision} today\n".encode()
+    operator = "<" if revision in (MAIN, REVIEW) else "<="
+    module = "returns" if revision == REVIEW else "loans"
+    code = f"def is_overdue(due, today):\n    return due {operator} today\n".encode()
     objects = {}
 
     def file(name: str, raw: bytes) -> dict:
@@ -57,15 +63,18 @@ def _snapshot(index: int) -> tuple[str, dict[str, dict]]:
         objects["trees/" + sha] = {"sha": sha, "tree": entries, "truncated": False}
         return {"path": name, "mode": "040000", "type": "tree", "sha": sha}
 
-    src = folder("src", [file("loans.py", code)])
+    src = folder("src", [file(f"{module}.py", code)])
     entries = [file("README.md", README), src]
-    if index < 2:
-        test = b"from src.loans import is_overdue\n\ndef test_due_today():\n    assert not is_overdue(3, 3)\n"
+    if revision != BEFORE_TESTS:
+        test = (
+            f"from src.{module} import is_overdue\n\n"
+            "def test_due_today():\n    assert not is_overdue(3, 3)\n"
+        ).encode()
         entries.append(folder("tests", [file("test_loans.py", test)]))
     return folder("", entries)["sha"], objects
 
 
-SNAPSHOTS = {row[0]: _snapshot(i) for i, row in enumerate(COMMITS)}
+SNAPSHOTS = {sha: _snapshot(sha) for sha in POSITION}
 OBJECTS = {key: obj for _, objects in SNAPSHOTS.values() for key, obj in objects.items()}
 
 
@@ -78,6 +87,39 @@ def _page(request: httpx.Request, rows: list[dict]) -> httpx.Response:
         next_url = request.url.copy_set_param("page", str(page + 1))
         headers["Link"] = f'<{next_url}>; rel="next"'
     return httpx.Response(200, headers=headers, json=rows[start:start + limit])
+
+
+def _comparison(pair: str) -> httpx.Response:
+    base, _, head = pair.partition("...")
+    if base not in POSITION or head not in POSITION:
+        return httpx.Response(404)
+    distance = POSITION[base] - POSITION[head]
+    files = []
+    if distance > 0:
+        renamed = head == REVIEW
+        fixed = POSITION[head] <= POSITION[MAIN] < POSITION[base]
+        if renamed or fixed:
+            source = {
+                "filename": "src/loans.py", "status": "modified",
+                "additions": int(fixed), "deletions": int(fixed),
+            }
+            if renamed:
+                source.update(
+                    filename="src/returns.py", status="renamed", previous_filename="src/loans.py"
+                )
+            files.append(source)
+        if base == BEFORE_TESTS or renamed:
+            added = base == BEFORE_TESTS
+            files.append({
+                "filename": "tests/test_loans.py", "status": "added" if added else "modified",
+                "additions": 4 if added else 1, "deletions": 0 if added else 1,
+            })
+    return httpx.Response(200, json={
+        "base_commit": {"sha": base},
+        "merge_base_commit": {"sha": base if distance >= 0 else head},
+        "status": "ahead" if distance > 0 else "behind" if distance < 0 else "identical",
+        "ahead_by": max(distance, 0), "behind_by": max(-distance, 0), "files": files,
+    })
 
 
 def demo_response(request: httpx.Request) -> httpx.Response:
@@ -100,18 +142,14 @@ def demo_response(request: httpx.Request) -> httpx.Response:
         return _page(request, ISSUES)
     if request.url.path == root + "/pulls":
         return _page(request, PULLS)
+    if request.url.path.startswith(root + "/compare/"):
+        return _comparison(request.url.path.removeprefix(root + "/compare/"))
     if request.url.path == root + "/commits":
-        params = request.url.params
-        ref = params.get("sha", "main")
-        if ref == "main":
-            history = COMMITS
-        elif ref == "before-fix":
-            history = COMMITS[1:]
-        else:
-            matches = [i for i, row in enumerate(COMMITS) if row[0] == ref]
-            if not matches:
-                return httpx.Response(422)
-            history = COMMITS[matches[0]:]
+        ref = request.url.params.get("sha", "main")
+        sha = REFS.get(ref, ref)
+        if sha not in POSITION:
+            return httpx.Response(422)
+        history = COMMITS[POSITION[sha]:]
         return _page(request, [
             {
                 "sha": sha,

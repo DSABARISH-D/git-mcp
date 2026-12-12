@@ -25,7 +25,7 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
             tools = {t.name: t for t in (await session.list_tools()).tools}
             required = {
                 "repository_overview", "recent_commits", "list_directory", "preview_file",
-                "list_open_issues", "list_open_pull_requests",
+                "list_open_issues", "list_open_pull_requests", "compare_refs",
             }
             self.assertTrue(required <= tools.keys())
             for tool in tools.values():
@@ -42,6 +42,25 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(page.isError)
             self.assertEqual(len(page.structuredContent["commits"]), 2)
             self.assertEqual(page.structuredContent["next_page"], 2)
+
+    async def test_compare_refs_over_stdio(self):
+        async with offline_session() as session:
+            for args in (
+                {"base": "main"}, {"base": "", "head": "main"},
+                {"base": "main", "head": "x" * 201}, {"base": "missing", "head": "main"},
+            ):
+                with self.subTest(args=args):
+                    self.assertTrue((await session.call_tool("compare_refs", args)).isError)
+            result = await session.call_tool("compare_refs", {"base": "main", "head": "review"})
+            self.assertFalse(result.isError)
+            data = result.structuredContent
+            self.assertEqual(data["source"], "demo")
+            self.assertEqual(data["totals"]["renames"], 1)
+            self.assertEqual(data["totals"]["likely_tests"], 1)
+            self.assertEqual(data["directories"][0]["files"][0]["previous_path"], "src/loans.py")
+            alias = await session.call_tool("compare_refs", {"base": "main", "head": data["base_sha"]})
+            self.assertFalse(alias.isError)
+            self.assertEqual(alias.structuredContent["status"], "identical")
 
     async def test_triage_through_mcp_and_recover_after_bad_inputs(self):
         async with offline_session() as session:

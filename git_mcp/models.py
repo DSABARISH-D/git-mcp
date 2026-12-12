@@ -85,3 +85,45 @@ class DirectoryListing(Snapshot):
 class FilePreview(Snapshot):
     size_bytes: int
     text: str
+
+
+Count = Annotated[int, Field(ge=0, strict=True)]
+
+
+class FileChange(BaseModel):
+    path: str = Field(min_length=1)
+    previous_path: str | None
+    status: Literal["added", "removed", "modified", "renamed", "copied", "changed", "unchanged"]
+    additions: Count | None
+    deletions: Count | None
+    likely_test: bool
+
+
+class ChangeTotals(BaseModel):
+    file_count: Count
+    additions: Count | None
+    deletions: Count | None
+    renames: Count
+    likely_tests: Count
+
+
+class DirectoryChanges(BaseModel):
+    directory: str
+    totals: ChangeTotals
+    files: list[FileChange]
+
+
+class ChangeMap(RepositoryResult):
+    base: str
+    head: str
+    base_sha: str
+    head_sha: str
+    merge_base_sha: str
+    url: str
+    status: Literal["ahead", "behind", "diverged", "identical"]
+    ahead_by: Count
+    behind_by: Count
+    partial: bool
+    partial_reasons: list[str]
+    totals: ChangeTotals
+    directories: list[DirectoryChanges]

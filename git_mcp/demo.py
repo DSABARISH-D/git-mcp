@@ -1,4 +1,4 @@
-"""A small MCP client for browsing a commit or checking open issues and pull requests."""
+"""An MCP client for browsing code, comparing revisions and checking open work."""
 
 import argparse
 import asyncio
@@ -77,8 +77,43 @@ async def show_triage(session: ClientSession, live: bool) -> int:
     return status
 
 
+def line_counts(item: dict) -> str:
+    additions = item["additions"] if item["additions"] is not None else "?"
+    deletions = item["deletions"] if item["deletions"] is not None else "?"
+    return f"+{additions} -{deletions}"
+
+
+async def show_comparison(session: ClientSession, base: str, head: str, live: bool) -> int:
+    result = await session.call_tool("compare_refs", {"base": base, "head": head})
+    if result.isError:
+        print(printable(result.content[0].text), file=sys.stderr)
+        return 1
+    data = result.structuredContent
+    print(f"{data['repository']} · {printable(base)}...{printable(head)} · {data['status']}")
+    print(f"{data['ahead_by']} ahead, {data['behind_by']} behind · merge base {data['merge_base_sha'][:7]}")
+    for reason in data["partial_reasons"]:
+        print(f"Partial comparison · {reason}")
+    totals = data["totals"]
+    print(
+        f"Files shown {totals['file_count']} · {line_counts(totals)} · "
+        f"Renames {totals['renames']} · Likely tests {totals['likely_tests']}"
+    )
+    for group in data["directories"]:
+        print(f"  {printable(group['directory'])}/  {line_counts(group['totals'])}")
+        for file in group["files"]:
+            name = file["path"].rsplit("/", 1)[-1]
+            if file["previous_path"]:
+                name = f"{file['previous_path']} -> {file['path']}"
+            test = " [likely test]" if file["likely_test"] else ""
+            print(f"    {file['status']}  {printable(name)}  {line_counts(file)}{test}")
+    if live:
+        print(data["url"])
+    return 0
+
+
 async def walkthrough(
-    live: bool, path: str | None = None, ref: str | None = None, *, triage: bool = False
+    live: bool, path: str | None = None, ref: str | None = None, *,
+    triage: bool = False, compare: tuple[str, str] | None = None,
 ) -> int:
     env = {}
     args = ["-m", "git_mcp"]
@@ -93,6 +128,8 @@ async def walkthrough(
             tools = await session.list_tools()
             print("Live GitHub" if live else "Offline demo (fictional repository)")
             print("Tools:", ", ".join(t.name for t in tools.tools))
+            if compare:
+                return await show_comparison(session, compare[0], compare[1], live)
             if triage:
                 return await show_triage(session, live)
             overview = await session.call_tool("repository_overview")
@@ -124,11 +161,17 @@ def main() -> None:
     parser.add_argument("--live", action="store_true", help="Use the configured GitHub repository.")
     parser.add_argument("--preview", metavar="PATH", help="Preview a file and list its directory.")
     parser.add_argument("--ref", help="Choose a branch or commit (try before-fix in the demo).")
-    parser.add_argument("--triage", action="store_true", help="Show current open issues and pull requests.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--triage", action="store_true", help="Show current open issues and pull requests.")
+    mode.add_argument("--compare", nargs=2, metavar=("BASE", "HEAD"),
+                      help="Compare two branches or commits (try main review in the demo).")
     args = parser.parse_args()
-    if args.triage and (args.preview is not None or args.ref is not None):
-        parser.error("--ref and --preview apply to code browsing. Use --triage for current work.")
-    raise SystemExit(asyncio.run(walkthrough(args.live, args.preview, args.ref, triage=args.triage)))
+    if (args.triage or args.compare) and (args.preview is not None or args.ref is not None):
+        parser.error("--ref and --preview apply only to code browsing.")
+    compare = tuple(args.compare) if args.compare else None
+    raise SystemExit(asyncio.run(
+        walkthrough(args.live, args.preview, args.ref, triage=args.triage, compare=compare)
+    ))
 
 
 if __name__ == "__main__":
