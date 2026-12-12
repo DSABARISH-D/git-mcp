@@ -1,4 +1,4 @@
-"""A small MCP client that explores a repository at a single commit."""
+"""A small MCP client for browsing a commit or checking open issues and pull requests."""
 
 import argparse
 import asyncio
@@ -49,7 +49,37 @@ async def show_files(session: ClientSession, ref: str, path: str | None, live: b
     return 0
 
 
-async def walkthrough(live: bool, path: str | None = None, ref: str | None = None) -> int:
+async def show_triage(session: ClientSession, live: bool) -> int:
+    status = 0
+    draft_labels = {True: " [draft]", False: " [open]", None: " [draft status unknown]"}
+    for tool, field, heading in (
+        ("list_open_issues", "issues", "Open issues"),
+        ("list_open_pull_requests", "pull_requests", "Open pull requests"),
+    ):
+        result = await session.call_tool(tool, {"limit": 5})
+        if result.isError:
+            print(f"{heading} · {printable(result.content[0].text)}", file=sys.stderr)
+            status = 1
+            continue
+        data = result.structuredContent
+        print(f"{heading} · {data['repository']} · page {data['page']}")
+        if not data[field]:
+            print("  No entries on this page.")
+        for item in data[field]:
+            draft = draft_labels[item["draft"]] if "draft" in item else ""
+            labels = ", ".join(item["labels"]) or "no labels"
+            print(f"  #{item['number']} {printable(item['title'])}{draft}")
+            print(f"    {printable(labels)} · updated {item['updated_at']}")
+            if live:
+                print(f"    {item['url']}")
+        if data["next_page"] is not None:
+            print(f"  Continue with {tool}(page={data['next_page']}, limit=5).")
+    return status
+
+
+async def walkthrough(
+    live: bool, path: str | None = None, ref: str | None = None, *, triage: bool = False
+) -> int:
     env = {}
     args = ["-m", "git_mcp"]
     if live:
@@ -63,6 +93,8 @@ async def walkthrough(live: bool, path: str | None = None, ref: str | None = Non
             tools = await session.list_tools()
             print("Live GitHub" if live else "Offline demo (fictional repository)")
             print("Tools:", ", ".join(t.name for t in tools.tools))
+            if triage:
+                return await show_triage(session, live)
             overview = await session.call_tool("repository_overview")
             if overview.isError:
                 print(printable(overview.content[0].text), file=sys.stderr)
@@ -92,8 +124,11 @@ def main() -> None:
     parser.add_argument("--live", action="store_true", help="Use the configured GitHub repository.")
     parser.add_argument("--preview", metavar="PATH", help="Preview a file and list its directory.")
     parser.add_argument("--ref", help="Choose a branch or commit (try before-fix in the demo).")
+    parser.add_argument("--triage", action="store_true", help="Show current open issues and pull requests.")
     args = parser.parse_args()
-    raise SystemExit(asyncio.run(walkthrough(args.live, args.preview, args.ref)))
+    if args.triage and (args.preview is not None or args.ref is not None):
+        parser.error("--ref and --preview apply to code browsing. Use --triage for current work.")
+    raise SystemExit(asyncio.run(walkthrough(args.live, args.preview, args.ref, triage=args.triage)))
 
 
 if __name__ == "__main__":

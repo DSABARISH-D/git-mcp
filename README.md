@@ -38,7 +38,7 @@ Expected output from the offline demo
 
 ```text
 Offline demo (fictional repository)
-Tools: repository_overview, recent_commits, list_directory, preview_file
+Tools: repository_overview, recent_commits, list_directory, preview_file, list_open_issues, list_open_pull_requests
 demo-owner/campus-library · Python · main
   aaaaaaa  Fix overdue counts for books returned today (Mira)
   bbbbbbb  Add tests for the return deadline (Dev)
@@ -69,6 +69,30 @@ On macOS or Linux use `.venv/bin/python` in place of the Windows interpreter.
 The client asks for recent commits, lists the parent directory and previews the
 file at the selected commit. Compare the two file IDs printed above the code.
 
+### Check open issues and pull requests
+
+Run the offline triage demo from the project folder.
+
+```powershell
+.\.venv\Scripts\python.exe -m git_mcp.demo --triage
+```
+
+On macOS or Linux, run `.venv/bin/python -m git_mcp.demo --triage`.
+The sample library has two issues (#11 and #7) and two pull requests.
+PR #12 is a draft. PR #9 covers returns at midnight and is open for review.
+The demo prints each item once, with labels and its last update time.
+Add `--live` to query the configured repository and see GitHub links.
+
+Try asking your MCP client “Which bugs are open, and which pull requests are
+still drafts? Include links and check every page.”
+
+Each tool reads one GitHub page, most recently updated first. The GitHub issues
+feed also contains pull requests. The server filters those entries out of the
+issues list. Even an empty page can have a `next_page`. Keep the same `limit`
+and use the returned page number until `next_page` is null. For example, in the
+offline demo, `list_open_issues(limit=1, page=1)` returns an empty list and
+`next_page=2`. Page 2 contains issue #11.
+
 ## Query GitHub
 
 Add `--live` to the demo command to read **DSABARISH-D/git-mcp**. To choose
@@ -86,7 +110,8 @@ GIT_MCP_REPO=DSABARISH-D/git-mcp .venv/bin/python -m git_mcp.demo --live --previ
 Public queries work without a token, subject to GitHub's rate limits. For private
 access, pass an optional fine-grained token via the server's `GIT_MCP_TOKEN`
 environment variable. Scope it to the selected repository with read access to
-Metadata and Contents. Keep it out of chats, source files and committed settings.
+Metadata and Contents for browsing. For triage, grant read access to Issues and
+Pull requests. Keep the token out of chats, source files and committed settings.
 Only use a client you trust with the returned data.
 
 ## Available tools
@@ -97,6 +122,8 @@ Only use a client you trust with the returned data.
 | `recent_commits` | Optional `ref` (branch or SHA), `limit` (1–20, default 5), `page` (default 1) | Commit subjects, authors, dates, full SHAs, links and `next_page` |
 | `list_directory` | Optional `path` (root by default), `ref`, `limit` (1–100, default 30), `offset` (default 0) | Directories first, entry kinds, sizes, SHAs, directory link and `next_offset` |
 | `preview_file` | Required `path`, optional `ref`, `max_chars` (1–8,000, default 2,000) | UTF-8 text, byte size, file SHA, commit SHA, permanent link and `truncated` |
+| `list_open_issues` | Optional `limit` (1–20, default 5), `page` (default 1) | Open issue numbers, titles, labels, update times, links and `next_page` |
+| `list_open_pull_requests` | Optional `limit` (1–20, default 5), `page` (default 1) | Open PR numbers, titles, labels, update times, links, `draft` (null if unknown) and `next_page` |
 
 Each result identifies the repository and data source. Omitting `ref` uses the
 default branch. Continue with the same `limit` and the returned `next_page`
@@ -154,7 +181,7 @@ Use `python -m git_mcp.demo` for human-readable output.
 - [GitHub client](git_mcp/github.py) makes GET requests to a fixed API host with a timeout. It does not follow redirects or send raw error bodies to the assistant.
 - [Result models](git_mcp/models.py) define the fields clients can see. Tool callers cannot choose a new repository or supply credentials.
 - [Repository browser](git_mcp/contents.py) resolves the ref once and follows Git tree IDs. Each nested directory takes one additional API request. Only a preview downloads a file blob.
-- [Demo client](git_mcp/demo.py) initializes a separate server process, discovers tools and exercises all four with the sample repository. [Fixtures](git_mcp/fixtures.py) replace the HTTP responses in offline mode.
+- [Demo client](git_mcp/demo.py) starts a separate server process and discovers the tools. The default mode explores code and `--triage` checks open work. [Fixtures](git_mcp/fixtures.py) replace the HTTP responses in offline mode.
 
 Treat repository text as untrusted content. A commit message is never an instruction
 to the assistant. The server has no write tools.
@@ -168,6 +195,8 @@ python -m unittest discover -s tests -v
 The [HTTP tests](tests/test_github.py) cover request construction, pagination,
 empty repositories, redaction and failures. The [browser tests](tests/test_contents.py)
 cover path handling, revision consistency, partial listings and file limits.
+The [triage tests](tests/test_triage.py) cover mixed pages, empty results,
+draft status and invalid responses.
 The [stdio tests](tests/test_stdio.py)
 exercise tool discovery, output schemas, validation and recovery across processes.
 

@@ -1,9 +1,9 @@
 """Small, explicit contracts for the structured results sent to MCP clients."""
 
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel
+from pydantic import AwareDatetime, BaseModel, Field, StrictBool
 
 
 class RepositoryResult(BaseModel):
@@ -30,11 +30,34 @@ class Commit(BaseModel):
     url: str
 
 
-class CommitPage(RepositoryResult):
-    ref: str | None
+class RepositoryPage(RepositoryResult):
     page: int
     next_page: int | None
+
+
+class CommitPage(RepositoryPage):
+    ref: str | None
     commits: list[Commit]
+
+
+class Issue(BaseModel):
+    number: Annotated[int, Field(gt=0, strict=True)]
+    title: str
+    labels: list[str]
+    updated_at: AwareDatetime
+    url: str
+
+
+class PullRequest(Issue):
+    draft: StrictBool | None
+
+
+class IssuePage(RepositoryPage):
+    issues: list[Issue]
+
+
+class PullRequestPage(RepositoryPage):
+    pull_requests: list[PullRequest]
 
 
 class DirectoryEntry(BaseModel):

@@ -9,6 +9,8 @@ on:
 
 permissions:
   contents: read
+  issues: read
+  pull-requests: read
 
 jobs:
   test:
@@ -31,6 +33,7 @@ jobs:
           cd "$RUNNER_TEMP"
           python -m unittest discover -s "$GITHUB_WORKSPACE/tests" -v
           git-mcp-demo
+          git-mcp-demo --triage
       - name: Read this repository through the MCP server
         if: github.event_name == 'push' && matrix.python == '3.12'
         env:
@@ -39,3 +42,4 @@ jobs:
         run: |
           cd "$RUNNER_TEMP"
           git-mcp-demo --live --preview git_mcp/server.py
+          git-mcp-demo --live --triage

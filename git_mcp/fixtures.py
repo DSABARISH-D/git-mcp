@@ -14,6 +14,29 @@ COMMITS = [
 
 README = b"# Campus Library\n\nTrack loans and returns.\n"
 
+PULLS = [
+    {
+        "number": 12, "state": "open", "title": "Add renewal reminders", "draft": True,
+        "labels": [{"name": "enhancement"}], "updated_at": "2026-03-05T11:00:00Z",
+    },
+    {
+        "number": 9, "state": "open", "title": "Cover returns at midnight", "draft": False,
+        "labels": [{"name": "tests"}], "updated_at": "2026-03-04T08:00:00Z",
+    },
+]
+ISSUES = [
+    {**PULLS[0], "pull_request": {"url": f"https://api.github.com/repos/{DEMO_REPO}/pulls/12"}},
+    {
+        "number": 11, "state": "open", "title": "Show the due date on renewal receipts",
+        "labels": [{"name": "bug"}, {"name": "receipts"}], "updated_at": "2026-03-05T10:00:00Z",
+    },
+    {**PULLS[1], "pull_request": {"url": f"https://api.github.com/repos/{DEMO_REPO}/pulls/9"}},
+    {
+        "number": 7, "state": "open", "title": "Document the holiday return policy",
+        "labels": [], "updated_at": "2026-03-03T12:00:00Z",
+    },
+]
+
 
 def _snapshot(index: int) -> tuple[str, dict[str, dict]]:
     """Use distinct file revisions so comparing two demo commits is meaningful."""
@@ -46,6 +69,17 @@ SNAPSHOTS = {row[0]: _snapshot(i) for i, row in enumerate(COMMITS)}
 OBJECTS = {key: obj for _, objects in SNAPSHOTS.values() for key, obj in objects.items()}
 
 
+def _page(request: httpx.Request, rows: list[dict]) -> httpx.Response:
+    params = request.url.params
+    limit, page = int(params["per_page"]), int(params["page"])
+    start = (page - 1) * limit
+    headers = {}
+    if start + limit < len(rows):
+        next_url = request.url.copy_set_param("page", str(page + 1))
+        headers["Link"] = f'<{next_url}>; rel="next"'
+    return httpx.Response(200, headers=headers, json=rows[start:start + limit])
+
+
 def demo_response(request: httpx.Request) -> httpx.Response:
     """Handle the same paths and pagination parameters that live mode sends."""
     root = f"/repos/{DEMO_REPO}"
@@ -62,6 +96,10 @@ def demo_response(request: httpx.Request) -> httpx.Response:
             "forks_count": 2,
             "pushed_at": COMMITS[0][3],
         })
+    if request.url.path == root + "/issues":
+        return _page(request, ISSUES)
+    if request.url.path == root + "/pulls":
+        return _page(request, PULLS)
     if request.url.path == root + "/commits":
         params = request.url.params
         ref = params.get("sha", "main")
@@ -74,13 +112,7 @@ def demo_response(request: httpx.Request) -> httpx.Response:
             if not matches:
                 return httpx.Response(422)
             history = COMMITS[matches[0]:]
-        limit, page = int(params["per_page"]), int(params["page"])
-        start = (page - 1) * limit
-        headers = {}
-        if start + limit < len(history):
-            next_url = request.url.copy_set_param("page", str(page + 1))
-            headers["Link"] = f'<{next_url}>; rel="next"'
-        return httpx.Response(200, headers=headers, json=[
+        return _page(request, [
             {
                 "sha": sha,
                 "author": {"login": login},
@@ -89,6 +121,6 @@ def demo_response(request: httpx.Request) -> httpx.Response:
                     "tree": {"sha": SNAPSHOTS[sha][0]},
                 },
             }
-            for sha, login, title, date in history[start:start + limit]
+            for sha, login, title, date in history
         ])
     return httpx.Response(404)

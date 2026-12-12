@@ -7,7 +7,15 @@ from typing import Literal
 
 import httpx
 
-from .models import Commit, CommitPage, RepositoryOverview
+from .models import (
+    Commit,
+    CommitPage,
+    Issue,
+    IssuePage,
+    PullRequest,
+    PullRequestPage,
+    RepositoryOverview,
+)
 
 DEFAULT_REPOSITORY = "DSABARISH-D/git-mcp"
 API_VERSION = "2026-03-10"
@@ -128,28 +136,35 @@ class GitHub:
         except (ValueError, KeyError, TypeError, AttributeError):
             raise GitHubError("GitHub returned invalid repository data.") from None
 
-    async def _commit_list(self, ref: str | None, limit: int, page: int) -> tuple[list, bool]:
-        params: dict[str, str | int] = {"per_page": limit, "page": page}
-        if ref is not None:
-            params["sha"] = ref
-        response = await self._get("/commits", **params)
+    async def _list_page(
+        self, endpoint: Literal["/commits", "/issues", "/pulls"], limit: int, page: int,
+        **filters: str,
+    ) -> tuple[list[dict], int | None]:
+        response = await self._get(endpoint, per_page=limit, page=page, **filters)
         try:
             data = response.json()
-            if not isinstance(data, list):
+            if not isinstance(data, list) or any(not isinstance(item, dict) for item in data):
                 raise ValueError
-            return data[:limit], "next" in response.links
+            return data[:limit], page + 1 if "next" in response.links else None
         except (ValueError, TypeError):
-            raise GitHubError("GitHub returned invalid commit data.") from None
+            resource = {"/commits": "commit", "/issues": "issue", "/pulls": "pull request"}[endpoint]
+            raise GitHubError(f"GitHub returned invalid {resource} data.") from None
+
+    async def _commit_list(
+        self, ref: str | None, limit: int, page: int
+    ) -> tuple[list[dict], int | None]:
+        filters = {"sha": ref} if ref is not None else {}
+        return await self._list_page("/commits", limit, page, **filters)
 
     async def recent_commits(self, ref: str | None, limit: int, page: int) -> CommitPage:
-        data, has_next = await self._commit_list(ref, limit, page)
+        data, next_page = await self._commit_list(ref, limit, page)
         try:
             return CommitPage(
                 repository=self.repository,
                 source=self.source,
                 ref=ref,
                 page=page,
-                next_page=page + 1 if has_next else None,
+                next_page=next_page,
                 commits=[self._commit(item) for item in data],
             )
         except (ValueError, KeyError, TypeError, AttributeError):
@@ -167,6 +182,53 @@ class GitHub:
             committed_at=(details.get("committer") or {}).get("date"),
             url=f"https://github.com/{self.repository}/commit/{sha}",
         )
+
+    def _triage_fields(self, item: dict, route: Literal["issues", "pull"]) -> dict:
+        labels = item["labels"]
+        if not isinstance(labels, list):
+            raise ValueError("Invalid label list")
+        return {
+            "number": item["number"],
+            "title": item["title"],
+            "labels": [label if isinstance(label, str) else label["name"] for label in labels],
+            "updated_at": item["updated_at"],
+            "url": f"https://github.com/{self.repository}/{route}/{item['number']}",
+        }
+
+    async def list_open_issues(self, limit: int, page: int) -> IssuePage:
+        rows, next_page = await self._list_page(
+            "/issues", limit, page, state="open", sort="updated", direction="desc"
+        )
+        try:
+            # Filter each GitHub page locally. A page of only PRs can still have a next page.
+            issues = [
+                Issue(**self._triage_fields(row, "issues"))
+                for row in rows
+                if "pull_request" not in row and row["state"] == "open"
+            ]
+            return IssuePage(
+                repository=self.repository, source=self.source, page=page,
+                next_page=next_page, issues=issues,
+            )
+        except (KeyError, TypeError, ValueError):
+            raise GitHubError("GitHub returned invalid issue data.") from None
+
+    async def list_open_pull_requests(self, limit: int, page: int) -> PullRequestPage:
+        rows, next_page = await self._list_page(
+            "/pulls", limit, page, state="open", sort="updated", direction="desc"
+        )
+        try:
+            pulls = [
+                PullRequest(**self._triage_fields(row, "pull"), draft=row.get("draft"))
+                for row in rows
+                if row["state"] == "open"
+            ]
+            return PullRequestPage(
+                repository=self.repository, source=self.source, page=page,
+                next_page=next_page, pull_requests=pulls,
+            )
+        except (KeyError, TypeError, ValueError):
+            raise GitHubError("GitHub returned invalid pull request data.") from None
 
     async def resolve_ref(self, ref: str | None) -> tuple[str, str]:
         """Resolve once so a moving branch cannot mix data from different commits."""

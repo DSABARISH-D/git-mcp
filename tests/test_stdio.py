@@ -23,7 +23,10 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
     async def test_discovery_and_real_tool_calls(self):
         async with offline_session() as session:
             tools = {t.name: t for t in (await session.list_tools()).tools}
-            required = {"repository_overview", "recent_commits", "list_directory", "preview_file"}
+            required = {
+                "repository_overview", "recent_commits", "list_directory", "preview_file",
+                "list_open_issues", "list_open_pull_requests",
+            }
             self.assertTrue(required <= tools.keys())
             for tool in tools.values():
                 self.assertTrue(tool.annotations.readOnlyHint)
@@ -39,6 +42,26 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(page.isError)
             self.assertEqual(len(page.structuredContent["commits"]), 2)
             self.assertEqual(page.structuredContent["next_page"], 2)
+
+    async def test_triage_through_mcp_and_recover_after_bad_inputs(self):
+        async with offline_session() as session:
+            for name in ("list_open_issues", "list_open_pull_requests"):
+                for args in ({"limit": 0}, {"limit": 21}, {"page": 0}):
+                    with self.subTest(name=name, args=args):
+                        self.assertTrue((await session.call_tool(name, args)).isError)
+            issues = await session.call_tool("list_open_issues", {"limit": 2})
+            pulls = await session.call_tool("list_open_pull_requests", {"limit": 2})
+            self.assertFalse(issues.isError)
+            self.assertFalse(pulls.isError)
+            first = issues.structuredContent
+            self.assertEqual(first["source"], "demo")
+            self.assertEqual([row["number"] for row in first["issues"]], [11])
+            self.assertEqual(first["next_page"], 2)
+            self.assertEqual([row["draft"] for row in pulls.structuredContent["pull_requests"]],
+                             [True, False])
+            last = await session.call_tool("list_open_issues", {"limit": 2, "page": first["next_page"]})
+            self.assertEqual(last.structuredContent["issues"][0]["number"], 7)
+            self.assertIsNone(last.structuredContent["next_page"])
 
     async def test_browse_then_preview_at_the_same_commit(self):
         async with offline_session() as session:
