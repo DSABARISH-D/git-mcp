@@ -14,11 +14,18 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 8
+    env:
+      PYTHONUTF8: "1"
     strategy:
+      fail-fast: false
       matrix:
+        os: [ubuntu-latest]
         python: ["3.11", "3.12"]
+        include:
+          - os: windows-latest
+            python: "3.12"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,25 +33,49 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
-      - name: Install the package
-        run: python -m pip install .
-      - name: Run tests and demo outside the source tree
+      - name: Create a fresh virtual environment
+        shell: python
         run: |
-          cd "$RUNNER_TEMP"
+          import os
+          import venv
+          from pathlib import Path
+
+          root = Path(os.environ["RUNNER_TEMP"]) / "git-mcp-venv"
+          venv.create(root, with_pip=True)
+          with open(os.environ["GITHUB_PATH"], "a", encoding="utf-8") as paths:
+              print(root / ("Scripts" if os.name == "nt" else "bin"), file=paths)
+      - name: Install the package and check dependencies
+        shell: bash
+        run: |
+          python -m pip install .
+          python -m pip check
+      - name: Run tests and demos outside the source tree
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import sys
+          import git_mcp
+
+          assert sys.prefix != sys.base_prefix
+          assert Path(git_mcp.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())
+          PY
           python -m unittest discover -s "$GITHUB_WORKSPACE/tests" -v
           git-mcp-demo
+          git-mcp-demo --review
           git-mcp-demo --triage
           git-mcp-demo --compare main review
           git-mcp-demo --standup --since 2026-03-04T00:00:00Z --until 2026-03-05T00:00:00Z
       - name: Read this repository through the MCP server
-        if: github.event_name == 'push' && matrix.python == '3.12'
+        if: github.event_name == 'push' && runner.os == 'Linux' && matrix.python == '3.12'
         env:
           GIT_MCP_REPO: ${{ github.repository }}
           GIT_MCP_TOKEN: ${{ github.token }}
           BASE_SHA: ${{ github.event.before }}
         run: |
           cd "$RUNNER_TEMP"
-          git-mcp-demo --live --preview git_mcp/server.py
+          git-mcp-demo --live --ref "$GITHUB_SHA" --preview git_mcp/server.py
           git-mcp-demo --live --triage
           git-mcp-demo --live --standup
           if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ && "$BASE_SHA" != "0000000000000000000000000000000000000000" ]]; then

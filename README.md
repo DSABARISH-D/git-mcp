@@ -1,18 +1,22 @@
 # Git MCP
 
+[![Test Git MCP](https://github.com/DSABARISH-D/git-mcp/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/DSABARISH-D/git-mcp/actions/workflows/tests.yml)
+
 **Ask what changed in a GitHub repository, inspect the code and get links to the exact revision.**
 
 Git MCP is a local [Model Context Protocol](https://modelcontextprotocol.io/) server.
-It gives an AI assistant a read-only view of one repository. The assistant writes
-the summary. The server supplies structured facts and GitHub links.
+Eight read-only tools and a stand-up prompt give an AI assistant structured
+facts and GitHub links for one repository. The assistant writes the summary.
 
 > “Show me the latest changes, list the files in git_mcp and preview server.py at that same commit.”
 
+[Two-minute demo](#two-minute-demo) · [Live GitHub](#query-github) · [Tool reference](#available-tools) · [Architecture](#architecture) · [Tests](#automated-checks)
+
 ## Try it in a minute
 
-Use Python 3.11 or newer. The demo starts a real MCP client and server, and uses
-fictional GitHub responses. You can run it offline after installation, without an AI
-account, API key or GitHub token.
+Use Git and Python 3.11 or newer. The first install downloads dependencies.
+After that, the review runs offline without an AI account or GitHub token.
+It starts a real MCP client and server with fictional GitHub responses.
 
 **Windows PowerShell**
 
@@ -20,8 +24,8 @@ account, API key or GitHub token.
 git clone https://github.com/DSABARISH-D/git-mcp.git
 cd git-mcp
 py -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e .
-.\.venv\Scripts\python.exe -m git_mcp.demo
+.\.venv\Scripts\python.exe -m pip install .
+.\.venv\Scripts\python.exe -m git_mcp.demo --review
 ```
 
 **macOS and Linux**
@@ -30,11 +34,37 @@ py -m venv .venv
 git clone https://github.com/DSABARISH-D/git-mcp.git
 cd git-mcp
 python3 -m venv .venv
-.venv/bin/python -m pip install -e .
-.venv/bin/python -m git_mcp.demo
+.venv/bin/python -m pip install .
+.venv/bin/python -m git_mcp.demo --review
 ```
 
-Expected output from the offline demo
+## Two-minute demo
+
+**A teammate renamed a Python module. Did the test follow the rename?**
+Run the last command above and talk through the three sections in the terminal.
+
+| Time | What to show | What to explain |
+| --- | --- | --- |
+| 0–20 s | Fictional campus library | The client starts a local Python MCP server. Only the GitHub responses are simulated. |
+| 20–50 s | Change map | Comparing `main` to `review` finds two files. The module moves from `src/loans.py` to `src/returns.py` with no lines changed. The test has one line added and one removed. |
+| 50–90 s | Test diff | The client picks the modified test from the map and reads it at two fixed commit IDs. Its import follows the rename. The assertion still checks that a book due today is on time. |
+| 90–120 s | Stand-up | The client requests the `standup` prompt at the reviewed commit. Show the rename commit and open work. PR #12 is a draft and #9 is open. Neither is evidence of a deployment. |
+
+The two lines that answer the review question appear in `tests/test_loans.py`.
+
+```diff
+-from src.loans import is_overdue
++from src.returns import is_overdue
+```
+
+The demo compares text. A reviewer still needs a test run to confirm the code
+works. The last section displays the prompt's data directly, so the walkthrough
+needs no language model. `--review` always uses the sample branches. For a real
+repository, use [live mode](#query-github) with `--compare` or `--standup`.
+
+## Explore the sample repository
+
+Omit `--review` to see the available tools, recent commits and a README preview.
 
 ```text
 Offline demo (fictional repository)
@@ -286,7 +316,21 @@ try the fictional repository. In other stdio clients, use the same interpreter
 and arguments. Running `python -m git_mcp` on its own waits for MCP messages.
 Use `python -m git_mcp.demo` for human-readable output.
 
-## Design and tests
+## Architecture
+
+The client starts one server process and exchanges MCP messages through
+standard input and output. The same tools handle live and offline requests.
+
+```mermaid
+flowchart TD
+    Client["Demo CLI or MCP client"] <-->|"stdio"| Server["Python FastMCP server"]
+    Server --> Tools["Browsing, triage and comparison"]
+    Server --> Briefing["Project briefing and stand-up prompt"]
+    Tools --> Adapter["GitHub client"]
+    Briefing --> Adapter
+    Adapter -->|"Live GET requests"| API["GitHub REST API"]
+    Adapter -->|"Offline"| Fixtures["Fictional HTTP responses"]
+```
 
 - [Server](git_mcp/server.py) registers tools and the stand-up prompt with the Python MCP SDK and validates inputs.
 - [GitHub client](git_mcp/github.py) makes GET requests to a fixed API host with a timeout. It does not follow redirects or send raw error bodies to the assistant.
@@ -294,16 +338,32 @@ Use `python -m git_mcp.demo` for human-readable output.
 - [Repository browser](git_mcp/contents.py) resolves the ref once and follows Git tree IDs. Each nested directory takes one additional API request. Only a preview downloads a file blob.
 - [Comparison](git_mcp/comparison.py) builds the change map from file metadata and omits patch text.
 - [Briefing](git_mcp/briefing.py) reads three sources concurrently and preserves the results from each successful request.
-- [Demo client](git_mcp/demo.py) starts a separate server process and discovers the tools. The default mode explores code. Use `--triage` for open work, `--compare` for revisions or `--standup` for a briefing. [Fixtures](git_mcp/fixtures.py) replace the HTTP responses in offline mode.
+- [Demo client](git_mcp/demo.py) uses the comparison's merge base and head commit for both previews in `--review`. It builds the test diff locally. [Fixtures](git_mcp/fixtures.py) supply the offline responses.
 
-Treat repository text as untrusted content. A commit message is never an instruction
-to the assistant. The server has no write tools.
+### Limitations
+
+- One server process reads one configured GitHub repository. It cannot see uncommitted changes, modify the repository or execute its code. Treat repository text as untrusted data.
+- A branch can move between calls. Use the returned commit ID when following a link or previewing another file. File previews accept regular UTF-8 files up to 256 KiB and return at most 8,000 characters.
+- [Change maps](#read-a-change-map) flag the 300-file boundary. A test-like path is a clue for review. The server has no test runner.
+- [Briefings](#read-a-briefing) combine historical commits with current open work. Rate limits, missing permissions and bounded pages can leave gaps. Check each section's status before reporting that nothing happened.
+
+## Automated checks
 
 Run the network-free suite with the virtual environment's Python interpreter.
 
 ```sh
 python -m unittest discover -s tests -v
+python -m git_mcp.demo
+python -m git_mcp.demo --review
 ```
+
+The [GitHub Actions workflow](.github/workflows/tests.yml) creates fresh virtual
+environments on Linux (Python 3.11 and 3.12) and Windows (Python 3.12). It
+installs the package, runs `pip check` and verifies the import comes from the
+virtual environment. Tests and demo commands run outside the checkout.
+On pushes to `main`, Linux also reads this repository, previews the server at the
+pushed commit and checks triage, the briefing and the comparison with the
+previous commit when available.
 
 The [HTTP tests](tests/test_github.py) cover request construction, pagination,
 empty repositories, redaction and failures. The [browser tests](tests/test_contents.py)
@@ -315,6 +375,7 @@ renames, test detection, line totals and incomplete responses.
 The [briefing tests](tests/test_briefing.py) cover time zones, limits and source failures.
 The [stdio tests](tests/test_stdio.py) exercise tool discovery, output schemas,
 validation and recovery across processes. They also compare the stand-up prompt's
-evidence with the tool result.
+evidence with the tool result. The [demo tests](tests/test_demo.py) run the full
+review and check that mismatched or incomplete previews stop the diff.
 
-See the [five-day roadmap](ROADMAP.md) for planned features and acceptance checks.
+See the [five-day roadmap](ROADMAP.md) for milestones and acceptance checks.

@@ -1,13 +1,17 @@
 """Launch a separate server process, then use the SDK's MCP client on its pipes."""
 
 import asyncio
+import io
 import json
 import sys
 import unittest
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, redirect_stderr, redirect_stdout
+from unittest.mock import patch
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+
+from git_mcp.demo import show_review
 
 
 @asynccontextmanager
@@ -90,6 +94,16 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
             alias = await session.call_tool("compare_refs", {"base": "main", "head": data["base_sha"]})
             self.assertFalse(alias.isError)
             self.assertEqual(alias.structuredContent["status"], "identical")
+
+    async def test_review_rejects_standup_from_another_revision(self):
+        async with offline_session() as session:
+            stale = await session.get_prompt("standup", {"ref": "main"})
+            with patch.object(session, "get_prompt", return_value=stale) as prompt:
+                with redirect_stdout(io.StringIO()) as output, redirect_stderr(io.StringIO()) as error:
+                    self.assertEqual(await show_review(session), 1)
+                self.assertEqual(prompt.await_args.args[1]["ref"], "d" * 40)
+                self.assertIn("does not match", error.getvalue())
+                self.assertNotIn("Currently open issues", output.getvalue())
 
     async def test_triage_through_mcp_and_recover_after_bad_inputs(self):
         async with offline_session() as session:

@@ -4,9 +4,13 @@ import argparse
 import asyncio
 import os
 import sys
+from difflib import unified_diff
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+from mcp.shared.exceptions import McpError
+
+from .models import ProjectBriefing
 
 
 def printable(value: str) -> str:
@@ -86,9 +90,12 @@ async def show_standup(session: ClientSession, arguments: dict[str, str]) -> int
     if result.isError:
         print(printable(result.content[0].text), file=sys.stderr)
         return 1
-    report = result.structuredContent
+    return print_briefing(result.structuredContent)
+
+
+def print_briefing(report: dict, ref_label: str | None = None) -> int:
     print(f"Stand-up · {report['repository']}")
-    ref = printable(report["ref"] or "default branch")
+    ref = printable(ref_label or report["ref"] or "default branch")
     print(f"Commit window · {ref} · {report['since']} to {report['until']} (end excluded)")
     status = 0
     for key, heading in (
@@ -123,7 +130,12 @@ async def show_comparison(session: ClientSession, base: str, head: str, live: bo
     if result.isError:
         print(printable(result.content[0].text), file=sys.stderr)
         return 1
-    data = result.structuredContent
+    print_comparison(result.structuredContent, live)
+    return 0
+
+
+def print_comparison(data: dict, live: bool) -> None:
+    base, head = data["base"], data["head"]
     print(f"{data['repository']} · {printable(base)}...{printable(head)} · {data['status']}")
     print(f"{data['ahead_by']} ahead, {data['behind_by']} behind · merge base {data['merge_base_sha'][:7]}")
     for reason in data["partial_reasons"]:
@@ -143,16 +155,70 @@ async def show_comparison(session: ClientSession, base: str, head: str, live: bo
             print(f"    {file['status']}  {printable(name)}  {line_counts(file)}{test}")
     if live:
         print(data["url"])
-    return 0
+
+
+async def show_review(session: ClientSession) -> int:
+    """Follow one sample rename from the change map to the test and stand-up evidence."""
+    print("\n1. What changed on the review branch?")
+    result = await session.call_tool("compare_refs", {"base": "main", "head": "review"})
+    if result.isError:
+        print(printable(result.content[0].text), file=sys.stderr)
+        return 1
+    changes = result.structuredContent
+    print_comparison(changes, live=False)
+    tests = [
+        file["path"] for group in changes["directories"] for file in group["files"]
+        if file["likely_test"] and file["status"] == "modified"
+    ]
+    if changes["partial"] or not tests:
+        print("The walkthrough needs a complete change map with a modified test.", file=sys.stderr)
+        return 1
+
+    # Compare the same snapshots as GitHub's three-dot view, even if a branch moves.
+    print("\n2. Did the test follow the rename?")
+    before, after = changes["merge_base_sha"], changes["head_sha"]
+    path = tests[0]
+    versions = []
+    for sha in (before, after):
+        preview = await session.call_tool("preview_file", {"path": path, "ref": sha})
+        if preview.isError:
+            print(printable(preview.content[0].text), file=sys.stderr)
+            return 1
+        file = preview.structuredContent
+        if file["truncated"] or file["commit_sha"] != sha or file["path"] != path:
+            print("Cannot compare incomplete or mismatched test previews.", file=sys.stderr)
+            return 1
+        versions.append(file["text"].splitlines())
+    for line in unified_diff(
+        versions[0], versions[1], f"{before[:7]}/{path}", f"{after[:7]}/{path}", lineterm=""
+    ):
+        print(printable(line).rstrip())
+    print("The demo reads the test without executing it.")
+
+    print("\n3. What is still open? Evidence from the standup prompt")
+    try:
+        prompt = await session.get_prompt("standup", {"ref": after, "since": "2026-03-05T00:00:00Z"})
+        # The first message contains writing instructions for an AI client. Read only the data.
+        evidence = prompt.messages[1].content.text
+        report = ProjectBriefing.model_validate_json(evidence)
+    except (McpError, ValueError, IndexError, AttributeError):
+        print("Could not read the stand-up evidence.", file=sys.stderr)
+        return 1
+    if report.ref != after or report.repository != changes["repository"] or report.source != "demo":
+        print("The stand-up does not match the sample revision.", file=sys.stderr)
+        return 1
+    return print_briefing(report.model_dump(mode="json"), ref_label=f"review ({after[:7]})")
 
 
 async def walkthrough(
     live: bool, path: str | None = None, ref: str | None = None, *,
-    triage: bool = False, compare: tuple[str, str] | None = None,
+    triage: bool = False, compare: tuple[str, str] | None = None, review: bool = False,
     standup: bool = False, since: str | None = None, until: str | None = None,
 ) -> int:
     env = {}
     args = ["-m", "git_mcp"]
+    if review and live:
+        raise ValueError("The review walkthrough is offline only.")
     if live:
         env = {k: os.environ[k] for k in ("GIT_MCP_REPO", "GIT_MCP_TOKEN") if k in os.environ}
     else:
@@ -161,8 +227,10 @@ async def walkthrough(
     async with stdio_client(params) as (reader, writer):
         async with ClientSession(reader, writer) as session:
             await session.initialize()
-            tools = await session.list_tools()
             print("Live GitHub" if live else "Offline demo (fictional repository)")
+            if review:
+                return await show_review(session)
+            tools = await session.list_tools()
             print("Tools:", ", ".join(t.name for t in tools.tools))
             if standup:
                 options = {"ref": ref, "since": since, "until": until}
@@ -203,11 +271,14 @@ def main() -> None:
     parser.add_argument("--since", help="Inclusive stand-up start, e.g. 2026-03-04T00:00:00Z.")
     parser.add_argument("--until", help="Exclusive stand-up end, e.g. 2026-03-05T00:00:00Z.")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--review", action="store_true", help="Walk through a sample code review offline.")
     mode.add_argument("--standup", action="store_true", help="Show recent commits and current open work.")
     mode.add_argument("--triage", action="store_true", help="Show current open issues and pull requests.")
     mode.add_argument("--compare", nargs=2, metavar=("BASE", "HEAD"),
                       help="Compare two branches or commits (try main review in the demo).")
     args = parser.parse_args()
+    if args.review and (args.live or args.preview is not None or args.ref is not None):
+        parser.error("--review uses only the offline sample and its fixed branches.")
     if not args.standup and (args.since is not None or args.until is not None):
         parser.error("Use --standup with --since or --until.")
     if args.standup and args.preview is not None:
@@ -216,7 +287,7 @@ def main() -> None:
         parser.error("Use --ref and --preview outside triage and comparison modes.")
     compare = tuple(args.compare) if args.compare else None
     raise SystemExit(asyncio.run(
-        walkthrough(args.live, args.preview, args.ref, triage=args.triage, compare=compare,
+        walkthrough(args.live, args.preview, args.ref, triage=args.triage, compare=compare, review=args.review,
                     standup=args.standup, since=args.since, until=args.until)
     ))
 
