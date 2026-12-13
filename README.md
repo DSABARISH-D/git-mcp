@@ -9,11 +9,17 @@ Use the built-in chat in your browser or connect an MCP client. Eight read-only
 tools return repository details and GitHub links. A stand-up prompt helps an AI
 assistant summarize the results.
 
-> “Show me the latest changes, list the files in git_mcp and preview server.py at that same commit.”
+Ask **“What changed recently?”** to see the latest commits. Then ask
+**“List files in git_mcp”** and select `server.py` to read it at the same
+revision as the directory listing.
 
 [Repository chat](#chat-with-github) · [Two-minute demo](#two-minute-demo) · [Live GitHub](#query-github) · [Tool reference](#available-tools) · [Architecture](#architecture) · [Tests](#automated-checks)
 
 ## Chat with GitHub
+
+![Git MCP chat with a repository selector, a question box and shortcuts for commits, pull requests, files and a stand-up](docs/chat.png)
+
+[See a branch comparison in the offline demo](docs/comparison.png) · [View the mobile layout](docs/mobile.png)
 
 **Windows** — Install Python 3.11 or newer. [Download the project](https://github.com/DSABARISH-D/git-mcp/archive/refs/heads/main.zip),
 extract the ZIP, then double-click `start-chat.cmd` inside the extracted folder.
@@ -49,6 +55,7 @@ Use `python -m git_mcp.chat --demo` to force offline mode.
 handles common requests and shows the retrieved records directly. It does
 not reason across the whole codebase. If you already run Ollama with a
 downloaded model, try `python -m git_mcp.chat --ollama qwen3.5:4b`.
+On Windows, use `.\start-chat.cmd --ollama qwen3.5:4b` in PowerShell from the extracted folder.
 This sends the question and up to 12,000 characters of retrieved data to
 the [Ollama chat API](https://docs.ollama.com/api/chat) on this computer.
 Use a local model you trust with the repository. Check generated text against
