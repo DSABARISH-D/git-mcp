@@ -12,14 +12,20 @@ dependencies = [
     "httpx>=0.28.1,<1",
     "mcp>=1.29,<2",
     "pydantic>=2.12,<3",
+    "starlette>=0.48,<2",
+    "uvicorn>=0.31.1,<1",
 ]
 
 [project.scripts]
 git-mcp = "git_mcp.__main__:main"
 git-mcp-demo = "git_mcp.demo:main"
+git-mcp-chat = "git_mcp.chat:main"
 
 [project.urls]
 Repository = "https://github.com/DSABARISH-D/git-mcp"
 
 [tool.setuptools]
 packages = ["git_mcp"]
+
+[tool.setuptools.package-data]
+git_mcp = ["web/*.html", "web/*.css", "web/*.js", "web/*.svg"]

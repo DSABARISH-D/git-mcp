@@ -67,6 +67,28 @@ jobs:
           git-mcp-demo --triage
           git-mcp-demo --compare main review
           git-mcp-demo --standup --since 2026-03-04T00:00:00Z --until 2026-03-05T00:00:00Z
+      - name: Check the Windows chat launcher
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          python -m venv .venv
+          call start-chat.cmd --help <nul
+      - name: Check the offline chat in desktop and mobile layouts
+        if: runner.os == 'Linux' && matrix.python == '3.12'
+        working-directory: ${{ runner.temp }}
+        run: |
+          python -m pip install "playwright>=1.48,<2"
+          if ! command -v google-chrome >/dev/null; then
+            python -m playwright install chromium --only-shell
+          fi
+          python "$GITHUB_WORKSPACE/tests/browser_chat.py"
+      - name: Save sample chat screenshots
+        if: runner.os == 'Linux' && matrix.python == '3.12'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: chat-previews
+          path: ${{ runner.temp }}/chat-previews/*.png
+          retention-days: 7
       - name: Read this repository through the MCP server
         if: github.event_name == 'push' && runner.os == 'Linux' && matrix.python == '3.12'
         env:
@@ -78,6 +100,26 @@ jobs:
           git-mcp-demo --live --ref "$GITHUB_SHA" --preview git_mcp/server.py
           git-mcp-demo --live --triage
           git-mcp-demo --live --standup
+          python - <<'PY'
+          import asyncio
+          import os
+          import httpx
+          from git_mcp.chat import create_app
+
+          origin = "http://127.0.0.1:8765"
+          app = create_app(os.environ["GIT_MCP_REPO"], os.environ["GIT_MCP_TOKEN"])
+          async def check():
+              async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=origin) as client:
+                  response = await client.post("/ask", headers={"Origin": origin}, json={
+                      "text": "Read git_mcp/server.py", "ref": os.environ["GITHUB_SHA"],
+                  })
+              response.raise_for_status()
+              data = response.json()["data"]
+              assert data["source"] == "github" and data["commit_sha"] == os.environ["GITHUB_SHA"]
+              assert "create_server" in data["text"]
+              print("Chat retrieved server.py from the pushed GitHub revision.")
+          asyncio.run(check())
+          PY
           if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ && "$BASE_SHA" != "0000000000000000000000000000000000000000" ]]; then
             git-mcp-demo --live --compare "$BASE_SHA" "$GITHUB_SHA"
           fi

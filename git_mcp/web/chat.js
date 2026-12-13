@@ -1,0 +1,506 @@
+"use strict";
+
+const $ = id => document.getElementById(id);
+const shortcuts = [
+  ["overview", "Overview", "What is this repository about?"],
+  ["folder", "Browse files", "List files"],
+  ["commit", "Commits", "Show the latest commits"],
+  ["issue", "Issues", "Show open issues"],
+  ["pull", "Pull requests", "Show open pull requests"]
+];
+const suggestions = [
+  ["clock", "What changed recently?", "blue"],
+  ["pull", "Show open pull requests", "purple"],
+  ["file", "Read the README", "green"],
+  ["summary", "Give me a stand-up", "orange"]
+];
+const mobile = matchMedia("(max-width: 800px)");
+const chats = [];
+let config, current, noticeTimer;
+
+function element(tag, cls, text) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text != null) node.textContent = text;
+  return node;
+}
+
+function icon(name, small = false) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  const use = document.createElementNS(ns, "use");
+  svg.setAttribute("class", small ? "icon small" : "icon");
+  svg.setAttribute("aria-hidden", "true");
+  use.setAttribute("href", "#i-" + name);
+  svg.append(use);
+  return svg;
+}
+
+function button(cls, label, click, symbol) {
+  const btn = element("button", cls);
+  btn.type = "button";
+  if (symbol) btn.append(icon(symbol));
+  btn.append(document.createTextNode(label));
+  btn.onclick = click;
+  return btn;
+}
+
+function iconButton(title, symbol, click) {
+  const btn = button("icon-btn", "", click, symbol);
+  btn.title = title;
+  btn.setAttribute("aria-label", title);
+  return btn;
+}
+
+function notice(text) {
+  clearTimeout(noticeTimer);
+  $("notice").textContent = text;
+  $("notice").hidden = false;
+  noticeTimer = setTimeout(() => { $("notice").hidden = true; }, 2800);
+}
+
+function sidebar(open) {
+  document.body.classList.toggle("collapsed", !open);
+  $("shade").hidden = !(open && mobile.matches);
+  $("sidebar").inert = !open;
+  document.querySelector("main").inert = open && mobile.matches;
+}
+
+function select(chat) {
+  current = chat;
+  if (mobile.matches) sidebar(false);
+  $("question").value = chat.draft;
+  draw();
+  if (!mobile.matches && chat.turns.length) $("question").focus();
+}
+
+function newChat(repo = current.repository, demo = current.demo) {
+  select({repository: repo, demo, ref: null, turns: [], draft: "", pending: null});
+}
+
+function forget(chat) {
+  chat.pending?.abort();
+  chats.splice(chats.indexOf(chat), 1);
+  if (chat === current) newChat();
+  else historyList();
+}
+
+function historyList() {
+  $("history").replaceChildren();
+  if (!chats.length) $("history").append(element("p", "", "No chats yet"));
+  for (const chat of chats) {
+    const row = element("div", "hist" + (chat === current ? " active" : ""));
+    const title = chat.turns[0].label;
+    const item = button("", "", () => select(chat), "chat");
+    item.title = chat.repository + " · " + title;
+    item.append(element("span", "", title));
+    row.append(item, iconButton("Remove chat", "close", () => forget(chat)));
+    $("history").append(row);
+  }
+}
+
+function dialog(title) {
+  $("dialog-title").textContent = title;
+  $("dialog-body").replaceChildren();
+  $("dialog").showModal();
+  return $("dialog-body");
+}
+
+function setting(isRepo) {
+  const body = dialog(isRepo ? "Choose a repository" : "Choose a branch or commit");
+  body.append(element("p", "", isRepo ?
+    "Enter a public GitHub URL or owner/repository. Switching starts a new chat." :
+    "Use a branch name or commit ID for files and commits. Issues and pull requests cover the whole repository."));
+  const form = element("form");
+  const input = element("input");
+  input.placeholder = isRepo ? "owner/repository" : "Branch name or commit ID";
+  input.setAttribute("aria-label", input.placeholder);
+  input.maxLength = 200;
+  input.required = true;
+  input.value = isRepo ? (current.demo ? config.repository : current.repository) : (current.ref || "");
+  input.oninput = () => input.setCustomValidity("");
+  const submit = element("button", "primary", isRepo ? "Open repository" : "Use revision");
+  submit.type = "submit";
+  form.onsubmit = event => {
+    event.preventDefault();
+    let value = input.value.trim();
+    if (isRepo) {
+      value = value.replace(/^https:\/\/github\.com\//i, "").replace(/\/$/, "").replace(/\.git$/, "");
+      if (!/^[a-z\d][a-z\d-]{0,38}\/[a-z\d_.-]{1,100}$/i.test(value) || /\/\.{1,2}$/.test(value)) {
+        input.setCustomValidity("Use a GitHub repository like DSABARISH-D/git-mcp.");
+        input.reportValidity();
+        return;
+      }
+    }
+    if (!value) return;
+    $("dialog").close();
+    if (isRepo) {
+      newChat(value, false);
+      ask("What is this repository about?");
+    } else {
+      current.ref = value;
+      draw();
+    }
+  };
+  form.append(input, submit);
+  body.append(form, button("alt", isRepo ? "Try the offline sample" : "Use default branch", () => {
+    $("dialog").close();
+    if (isRepo) newChat(config.sample, true);
+    else { current.ref = null; draw(); }
+  }));
+  input.focus();
+  input.select();
+}
+
+function help() {
+  const body = dialog("Help & examples");
+  body.append(element("p", "", "This is a read-only chat. It uses Git MCP tools to answer common questions. Chats stay in this tab until you reload it."));
+  body.append(element("p", "", current.demo ? "The campus library is a fictional example. No requests go to GitHub." :
+    "Select a folder to browse it or a file to read it. Open the source links to check results on GitHub."));
+  if (config.model && !current.demo) {
+    body.append(element("p", "", "Ollama will receive the question and retrieved facts for a summary using " + config.model + "."));
+  }
+  const examples = ["Show the last 3 commits", "List files in " + (current.demo ? "src" : "tests"),
+    "Preview README.md", "Show open issues", "Give me a stand-up"];
+  if (current.demo) examples.push("Compare main and review");
+  else body.append(element("p", "", "For a comparison, type “Compare main and feature” with your branch names."));
+  for (const example of examples) body.append(button("nav-link", example, () => {
+    $("dialog").close();
+    ask(example);
+  }, "arrow"));
+}
+
+// Repository data is plain text. Only the configured repository can supply external links.
+function link(url, data, cls = "chip") {
+  const root = "https://github.com/" + data.repository;
+  if (data.source !== "github" || !(url === root || url?.startsWith(root + "/"))) return null;
+  const node = element("a", cls);
+  node.href = url;
+  node.target = "_blank";
+  node.rel = "noopener noreferrer";
+  return node;
+}
+
+function tag(text, cls = "") {
+  return element("span", "tag " + cls, text);
+}
+
+function row(symbol, title, meta, options = {}) {
+  const item = options.link || (options.click ? button("row", "", options.click) : element("div", "row"));
+  const details = element("div");
+  details.append(element("strong", "", title));
+  if (meta) details.append(element("div", "meta", meta));
+  item.append(icon(symbol), details);
+  if (options.tag) item.append(options.tag);
+  if (options.link) item.append(icon("arrow", true));
+  return item;
+}
+
+function date(stamp) {
+  return stamp ? new Date(stamp).toLocaleDateString(undefined, {day:"numeric",month:"short",year:"numeric"}) : "";
+}
+
+function showItems(parent, data, items, kind) {
+  if (!items.length) return;
+  const list = element("div", "result");
+  for (const item of items) {
+    const options = {link: link(item.url, data, "row")};
+    if (kind === "commit") {
+      const meta = [item.sha.slice(0,7), item.author, date(item.committed_at)].filter(Boolean).join(" · ");
+      list.append(row(kind, item.subject || "Untitled commit", meta, options));
+    } else {
+      const meta = ["#" + item.number, date(item.updated_at), ...item.labels].filter(Boolean).join(" · ");
+      if (kind === "pull") options.tag = item.draft == null ? tag("Draft unknown") :
+        item.draft ? tag("Draft", "draft") : tag("Open", "open");
+      list.append(row(kind, item.title, meta, options));
+    }
+  }
+  parent.append(list);
+}
+
+function plural(count, noun) {
+  return count + " " + noun + (count === 1 ? "" : "s");
+}
+
+function renderResult(parent, turn) {
+  const {tool, data: d, summary} = turn.result;
+  const links = element("div", "links");
+  const say = (text, cls = "") => parent.append(element("p", cls, text));
+  const follow = (label, query) => links.append(button("chip", label, () => ask(query)));
+  const source = link(d.url, d);
+  if (source) {
+    source.append("View on GitHub", icon("arrow", true));
+    links.append(source);
+  }
+  if (summary) {
+    say(summary);
+    say("Summary by " + config.model + " · Check the sources below.", "note");
+  } else if (summary === null) {
+    say("Ollama could not summarize this question. Here are the retrieved results.", "note");
+  }
+  const ref = d.ref || "the default branch";
+  const count = d.totals;
+  switch (tool) {
+    case "repository_overview": {
+      say(d.description || d.repository + " has no description on GitHub.");
+      const list = element("div", "result");
+      list.append(row("book", d.repository, d.visibility + " · " + (d.language || "No primary language") +
+        " · " + plural(d.stars, "star") + " · " + plural(d.forks, "fork")));
+      list.append(row("branch", d.default_branch, "Default branch" + (d.pushed_at ? " · Last push " + date(d.pushed_at) : "")));
+      parent.append(list);
+      follow("Read README", "Read README.md");
+      follow("Browse files", "List files");
+      break;
+    }
+    case "recent_commits":
+    case "list_open_issues":
+    case "list_open_pull_requests": {
+      const commits = tool === "recent_commits";
+      const issues = tool === "list_open_issues";
+      const kind = commits ? "commit" : issues ? "issue" : "pull";
+      const items = d.commits || d.issues || d.pull_requests;
+      const noun = commits ? "commit" : issues ? "open issue" : "open pull request";
+      if (items.length) {
+        say("Showing " + plural(items.length, noun) + (commits ? " on " + ref : " by latest update") +
+          (d.page > 1 ? " · Page " + d.page : "") + ".");
+        showItems(parent, d, items, kind);
+      } else if (d.next_page || d.page > 1) {
+        say("No matching entries on this page." + (d.next_page ? " Try the next page." : ""));
+      } else {
+        say("I found no " + noun + "s" + (commits ? " on " + ref : "") + ".");
+      }
+      if (d.next_page) {
+        turn.more = {...turn.query, page: d.next_page};
+        links.append(button("chip", "Next page", () => ask("Next page", turn.more)));
+      }
+      if (!commits) follow(issues ? "Pull requests" : "Open issues", issues ? "Open pull requests" : "Open issues");
+      break;
+    }
+    case "list_directory": {
+      const label = d.path ? d.path + "/" : "the repository root";
+      say((d.entries.length ? "Here’s what’s in " : "No entries to show in ") + label + " at " + d.commit_sha.slice(0, 7) + ".");
+      const browse = (path, kind) => ask((kind === "directory" ? "List files in " : "Read ") + (path || "root"),
+        {selection: {path, kind}, ref: d.commit_sha});
+      const list = element("div", "result");
+      for (const item of d.entries) {
+        const folder = item.kind === "directory";
+        const title = item.path.split("/").pop() + (folder ? "/" : "");
+        const options = {};
+        if (folder || item.kind === "file") options.click = () => browse(item.path, item.kind);
+        if (!folder) options.tag = tag(item.kind === "file" ? item.size_bytes.toLocaleString() + " B" : item.kind);
+        list.append(row(folder ? "folder" : "file", title, "", options));
+      }
+      if (d.entries.length) parent.append(list);
+      if (d.github_truncated) say("GitHub returned an incomplete directory.", "note");
+      if (d.path) links.append(button("chip", "Parent folder", () => browse(d.path.split("/").slice(0,-1).join("/"), "directory"), "back"));
+      if (d.next_offset != null) {
+        turn.more = {...turn.query, offset: d.next_offset, ref: d.commit_sha};
+        links.append(button("chip", "More files", () => ask("More files", turn.more)));
+      }
+      break;
+    }
+    case "preview_file": {
+      say(d.path + " · " + d.size_bytes.toLocaleString() + " bytes at " + d.commit_sha.slice(0,7));
+      const list = element("div", "result");
+      const head = element("div", "file-head");
+      head.append(icon("file"), element("span", "clip", d.path), iconButton("Copy preview", "copy", async () => {
+        try { await navigator.clipboard.writeText(d.text); notice("Preview copied"); }
+        catch { notice("Select the text and press Ctrl+C to copy."); }
+      }));
+      list.append(head, element("pre", "", d.text || "(Empty file)"));
+      parent.append(list);
+      if (d.truncated) say("Preview truncated to " + d.text.length.toLocaleString() + " characters.", "note");
+      const path = d.path.split("/").slice(0,-1).join("/");
+      links.append(button("chip", "Browse folder", () => ask("List files in " + (path || "root"), {
+        selection: {kind:"directory", path}, ref: d.commit_sha
+      })));
+      break;
+    }
+    case "compare_refs": {
+      say(d.head + " is " + d.ahead_by + " ahead and " + d.behind_by + " behind " + d.base + ". " +
+        plural(count.file_count, "file") + " shown · +" + (count.additions ?? "?") + " / −" + (count.deletions ?? "?") +
+        " · " + plural(count.likely_tests, "likely test") + ".");
+      for (const reason of d.partial_reasons) say(reason, "note");
+      for (const group of d.directories) {
+        parent.append(element("h3", "", group.directory + "/"));
+        const list = element("div", "result");
+        for (const file of group.files) {
+          const path = file.path;
+          const name = file.previous_path ? file.previous_path + " → " + path : path;
+          const label = file.status + (file.likely_test ? " · Likely test" : "");
+          list.append(row("file", name, label, {
+            tag: tag("+" + (file.additions ?? "?") + " −" + (file.deletions ?? "?")),
+            click: () => ask("Read " + path, {selection: {kind:"file", path},
+              ref: file.status === "removed" ? d.merge_base_sha : d.head_sha})
+          }));
+        }
+        parent.append(list);
+      }
+      break;
+    }
+    case "project_briefing":
+      say("Here’s the 48-hour stand-up for " + ref + ". Issues and pull requests reflect what’s open now.");
+      say(d.since + " to " + d.until + " (UTC)", "note");
+      for (const [section, title, kind] of [[d.commits, "Commits", "commit"], [d.issues, "Open issues", "issue"],
+        [d.pull_requests, "Open pull requests", "pull"]]) {
+        const flag = {empty: "None found", partial: "Partial", unavailable: "Unavailable"}[section.status];
+        parent.append(element("h3", "", title + (flag ? " · " + flag : "")));
+        if (section.note) say(section.note, "note");
+        showItems(parent, d, section.items, kind);
+      }
+      break;
+  }
+  if (links.childNodes.length) parent.append(links);
+}
+
+function renderTurn(turn) {
+  const view = element("article", "turn");
+  const author = element("div", "byline");
+  const brand = element("img");
+  brand.src = "/mark.svg";
+  brand.alt = "";
+  author.append(brand, "Git MCP");
+  const reply = element("div", "reply");
+  if (turn.error) {
+    reply.append(element("p", "", turn.error));
+    const actions = element("div", "links");
+    actions.append(button("chip", "Try again", () => ask(turn.label, turn.query)), button("chip", "Examples", help));
+    if (!config.fixed && !current.demo) actions.append(button("chip", "Try sample", () => newChat(config.sample, true)));
+    reply.append(actions);
+  } else if (!turn.result) {
+    reply.append(element("p", "wait", current.demo ? "Reading sample data…" :
+      config.model ? "Retrieving GitHub data and preparing a summary…" : "Reading GitHub…"));
+  } else {
+    renderResult(reply, turn);
+  }
+  view.append(element("div", "user", turn.label), author, reply);
+  return view;
+}
+
+function updateSend() {
+  const busy = !!current.pending;
+  $("send").disabled = !busy && !$("question").value.trim();
+  $("send").replaceChildren(icon(busy ? "stop" : "send"));
+  $("send").title = busy ? "Stop" : "Send message";
+  $("send").setAttribute("aria-label", $("send").title);
+  $("question").required = !busy;
+}
+
+function draw() {
+  const start = !current.turns.length;
+  const [owner, repo] = current.repository.split("/");
+  $("repo-text").replaceChildren(element("span", "owner", owner + " / "), element("b", "", repo));
+  $("repo").disabled = config.fixed;
+  $("repo").title = config.fixed ? current.repository : "Switch repository";
+  $("repo-down").toggleAttribute("hidden", config.fixed);
+  $("mode").textContent = current.demo ? "Offline demo" : "Live GitHub";
+  $("mode").classList.toggle("demo", current.demo);
+  $("ref-name").textContent = current.ref || "Default branch";
+  $("stage").classList.toggle("start", start);
+  $("intro").hidden = !start;
+  $("suggestions").hidden = !start;
+  $("hint").hidden = start;
+  $("thread").hidden = start;
+  $("question").placeholder = start ? "Ask about this repository…" : "Ask a follow-up…";
+  $("thread").replaceChildren(...current.turns.map(renderTurn));
+  historyList();
+  updateSend();
+  const thread = $("thread");
+  const last = thread.lastElementChild;
+  if (last) thread.scrollTop = Math.min(thread.scrollHeight, last.offsetTop - thread.offsetTop - 16);
+}
+
+async function ask(label, options = {}) {
+  const chat = current;
+  if (chat.pending || !label.trim()) return;
+  const question = label.trim();
+  const previous = chat.turns.at(-1);
+  if (previous?.more && /^(next( page)?|more( files)?|show more|continue)[.!]?$/i.test(question)) {
+    options = previous.more;
+  }
+  // Follow-ups read the exact preview again. Repository text never becomes a command.
+  if (previous?.result?.tool === "preview_file" && /\b(this file|that file|explain (it|this)|what does it do)\b/i.test(question) && !options.selection) {
+    const file = previous.result.data;
+    options = {selection: {kind: "file", path: file.path}, ref: file.commit_sha};
+  }
+  const query = {text: question, ref: chat.ref, ...options, repository: chat.repository, demo: chat.demo};
+  const turn = {label: question, query};
+  chat.turns.push(turn);
+  const controller = new AbortController();
+  chat.pending = controller;
+  chat.draft = "";
+  $("question").value = "";
+  if (chats.includes(chat)) chats.splice(chats.indexOf(chat), 1);
+  chats.unshift(chat);
+  if (mobile.matches) sidebar(false);
+  draw();
+  if (!mobile.matches) $("question").focus();
+  try {
+    const response = await fetch("/ask", {
+      method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(query),
+      signal: controller.signal
+    });
+    const answer = await response.json();
+    if (response.ok) turn.result = answer;
+    else turn.error = answer.error || "Could not retrieve that information.";
+  } catch (error) {
+    turn.error = error.name === "AbortError" ? "Request stopped." : "Cannot reach the local chat server. Check the terminal and try again.";
+  } finally {
+    chat.pending = null;
+    if (current === chat) draw();
+  }
+}
+
+async function init() {
+  sidebar(!mobile.matches);
+  mobile.addEventListener("change", () => sidebar(!mobile.matches));
+  $("collapse").onclick = $("shade").onclick = () => sidebar(false);
+  $("expand").onclick = () => sidebar(true);
+  $("theme").onclick = () => {
+    const dark = document.documentElement.classList.toggle("dark");
+    $("theme").replaceChildren(icon(dark ? "sun" : "moon"));
+  };
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape" && mobile.matches && !$("dialog").open) sidebar(false);
+  });
+  const response = await fetch("/config");
+  if (!response.ok) throw new Error();
+  config = await response.json();
+  $("repo").onclick = () => setting(true);
+  $("ref").onclick = () => setting(false);
+  $("new").onclick = () => { newChat(); $("question").focus(); };
+  $("help").onclick = help;
+  $("close").onclick = () => $("dialog").close();
+  $("dialog").onclick = e => { if (e.target === $("dialog")) $("dialog").close(); };
+  for (const [symbol, title, question] of shortcuts) {
+    $("shortcuts").append(button("nav-link", title, () => ask(question), symbol));
+  }
+  for (const [symbol, title, color] of suggestions) {
+    const item = button("suggestion", title, () => ask(title));
+    const tile = element("span", "tile " + color);
+    tile.append(icon(symbol));
+    item.prepend(tile);
+    item.append(icon("arrow", true));
+    $("suggestions").append(item);
+  }
+  $("question").oninput = () => {
+    current.draft = $("question").value;
+    updateSend();
+  };
+  $("question").onkeydown = event => {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      if (!current.pending) ask($("question").value);
+    }
+  };
+  $("composer").onsubmit = event => {
+    event.preventDefault();
+    if (current.pending) current.pending.abort();
+    else ask($("question").value);
+  };
+  newChat(config.repository, config.demo);
+}
+
+init().catch(() => {
+  $("intro").querySelector("p").textContent = "Unable to connect. Use the local address shown in your terminal.";
+});
