@@ -72,6 +72,49 @@ def check_account_chat(page):
         page.reload()
 
 
+def check_interview(page):
+    """Type questions without selecting a repository or a suggested prompt first."""
+    calls = []
+    repo = "DSABARISH-D/git-mcp"
+    url = "https://github.com/" + repo
+
+    def respond(route):
+        q = route.request.post_data_json
+        calls.append((q["scope"], q["repository"], q["text"]))
+        answer = {"source": "github", "repository": repo, "url": url, "commit_sha": "a" * 40,
+                  "sources": [{"label": "README.md", "text": "Grounded answer",
+                               "url": url + "/blob/" + "a" * 40 + "/README.md#L3"}]}
+        if len(calls) == 1:
+            answer["summary"] = "A project explorer."
+        elif len(calls) == 2:
+            answer.update(summary="git-mcp has 127 commits on main.", commit_count=127)
+        else:
+            answer.update(summary="Here’s the README.", readme="# Docs\n<b>Untrusted text</b>")
+        route.fulfill(json={"tool": "project_answer", "data": answer})
+
+    page.route("**/ask", respond)
+    try:
+        box = page.get_by_role("textbox", name="Ask about the repository")
+        for question, result in [
+            ("Please tell me about your Git MCP project", "A project explorer."),
+            ("How many commits does it have?", "127 commits on main"),
+            ("Can you show me its README file?", "<b>Untrusted text</b>"),
+        ]:
+            box.fill(question)
+            box.press("Enter")
+            expect(page.locator(".reply").last).to_contain_text(result)
+        expect(page.locator("#repo-text")).to_contain_text("git-mcp")
+        expect(page.locator(".readme-text b")).to_have_count(0)
+        expect(page.locator(".citation").first).to_have_attribute("href", url + "/blob/" + "a" * 40 + "/README.md#L3")
+        expect(page.locator("#history .hist")).to_have_count(1)
+        assert [r[:2] for r in calls] == [("account", None), ("repository", repo), ("repository", repo)]
+        assert calls[0][2] == "Please tell me about your Git MCP project"
+        print("Typed project, commit and README questions stayed in one chat.")
+    finally:
+        page.unroute("**/ask", respond)
+        page.reload()
+
+
 def exercise(page, output: Path):
     page.set_default_timeout(8000)
     page.goto(URL)
@@ -79,6 +122,7 @@ def exercise(page, output: Path):
     expect(page.locator(".suggestion")).to_have_count(4)
     page.screenshot(path=output / "chat.png")
     check_account_chat(page)
+    check_interview(page)
     page.locator("#repo").click()
     page.get_by_role("button", name="Try the offline sample").click()
     expect(page.locator("#mode")).to_have_text("Offline demo")

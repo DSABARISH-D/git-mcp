@@ -18,9 +18,10 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse
 from starlette.routing import Route
 
+from .conversation import needs_catalog, project_route, resolve
 from .fixtures import DEMO_REPO
-from .github import DEFAULT_REPOSITORY, PUBLIC_ACCOUNT, connect, validate_repository
-from .questions import Question, account_route, route
+from .github import DEFAULT_REPOSITORY, PUBLIC_ACCOUNT, GitHubError, PublicReads, connect, validate_repository
+from .questions import Question, account_route
 from .server import create_server
 
 WEB = Path(__file__).with_name("web")
@@ -91,6 +92,7 @@ def create_app(
     slots = asyncio.Semaphore(4)
     # Only public structured results are reused. No raw questions or session data.
     reports: dict[str, tuple[float, dict]] = {}
+    public_reads = PublicReads() if hosted else None
 
     @asynccontextmanager
     async def lifespan(app):
@@ -132,6 +134,8 @@ def create_app(
         )
         if account and (fixed or offline or query.repository):
             return error("Account reports require an anonymous account chat.", 403)
+        if account and (query.ref or query.selection or query.offset):
+            return error("Choose a project before selecting a branch or file.")
         target = query.repository or (DEMO_REPO if offline else default)
         if fixed and (target != default or offline != demo):
             return error("This server is pinned to one repository.", 403)
@@ -139,7 +143,23 @@ def create_app(
             return error("Choose the sample repository for offline mode.")
         try:
             validate_repository(target)
-            tool, args = account_route(query) if account else route(query, model=bool(model and not offline))
+            if not (fixed or offline) and needs_catalog(query, account):
+                async with asyncio.timeout(25), slots:
+                    async with connect(target, transport=transport, cache=public_reads) as github:
+                        resolution = await resolve(github, query, account)
+                if resolution.prompt:
+                    return JSONResponse({"tool": "choose_repository", "data": {
+                        "prompt": resolution.prompt, "choices": resolution.choices,
+                    }}, headers=SECURITY_HEADERS)
+                query = resolution.query
+                if query.repository:
+                    account, target = False, query.repository
+            tool, args = account_route(query) if account else project_route(
+                query, model=bool(model and not offline), offline=offline)
+        except GitHubError as exc:
+            return error(str(exc), 422)
+        except TimeoutError:
+            return error("GitHub took too long to list the projects. Try again.", 504)
         except ValueError as exc:
             return error(str(exc))
 
@@ -154,7 +174,7 @@ def create_app(
         # the public account tool, even if the user asks for it by name.
         try:
             async with asyncio.timeout(40), slots:
-                async with connect(target, token, demo=offline, transport=transport) as github:
+                async with connect(target, token, demo=offline, transport=transport, cache=public_reads) as github:
                     server = create_server(github, include_account=account)
                     async with create_connected_server_and_client_session(server) as session:
                         result = await session.call_tool(tool, args)

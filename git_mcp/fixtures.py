@@ -139,6 +139,17 @@ def demo_response(request: httpx.Request) -> httpx.Response:
             "forks_count": 2,
             "pushed_at": COMMITS[0][3],
         })
+    if request.url.path == root + "/readme":
+        sha = request.url.params.get("ref", MAIN)
+        if sha not in SNAPSHOTS:
+            return httpx.Response(404)
+        tree, objects = SNAPSHOTS[sha]
+        entry = objects["trees/" + tree]["tree"][0]
+        return httpx.Response(200, json={
+            **objects["blobs/" + entry["sha"]], "type": "file", "path": "README.md",
+        })
+    if request.url.path == root + "/languages":
+        return httpx.Response(200, json={"Python": 256})
     if request.url.path == root + "/issues":
         return _page(request, ISSUES)
     if request.url.path == root + "/pulls":

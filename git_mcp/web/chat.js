@@ -25,8 +25,8 @@ const accountShortcuts = [
 const accountSuggestions = [
   ["summary", "Show my GitHub activity", "blue"],
   ["folder", "List all my repositories", "purple"],
-  ["commit", "Show my latest 5 commit messages", "green"],
-  ["clock", "What did I work on this week?", "orange"]
+  ["file", "Tell me about CivicConnect", "green"],
+  ["clock", "How many commits does Git MCP have?", "orange"]
 ];
 const mobile = matchMedia("(max-width: 800px)");
 const chats = [];
@@ -184,11 +184,13 @@ function help() {
   if (config.model && !current.demo) {
     body.append(element("p", "", "Ollama will receive the question and retrieved facts for a summary using " + config.model + "."));
   }
-  const examples = current.repository ? ["Show the last 3 commit messages", "List files in " + (current.demo ? "src" : "tests"),
-    "Preview README.md", "Show open issues", "Give me a stand-up"] :
-    ["Show my GitHub activity", "What languages do I use?", "List my Python projects",
-      "Which repo has the most stars?", "Show my latest commit messages", "Open git-mcp"];
-  if (!current.repository) body.append(element("p", "", "“My” means " + config.account + ". Choose a project in any answer to explore its files. All activity returns to the account."));
+  const examples = current.repository ? ["Tell me about this repository", "How many commits does it have?",
+    "Read the README", "Show the last 3 commit messages", "List files in " + (current.demo ? "src" : "tests"),
+    "Show open issues", "Give me a stand-up"] :
+    ["Tell me about Git MCP", "Read the README of CivicConnect", "How many commits does git-mcp have?",
+      "What tech stack does Git MCP use?", "What languages do I use?", "List my Python projects",
+      "Show my GitHub activity", "Show my latest commit messages"];
+  if (!current.repository) body.append(element("p", "", "“My” means " + config.account + ". Type a project name or GitHub URL in your question. Ask follow-ups without repeating the name. All activity returns to the account."));
   else if (current.demo) examples.push("Compare main and review");
   else body.append(element("p", "", "For a comparison, type “Compare main and feature” with your branch names."));
   for (const example of examples) body.append(button("nav-link", example, () => {
@@ -334,6 +336,18 @@ function renderAccount(parent, turn) {
 }
 
 function renderResult(parent, turn) {
+  if (turn.result.tool === "choose_repository") {
+    const {choices, prompt} = turn.result.data;
+    parent.append(element("p", "", prompt));
+    const choicesBox = element("div", "links");
+    for (const repository of choices.slice(0, 6)) {
+      const name = repository.split("/")[1];
+      choicesBox.append(button("chip", name, () =>
+        ask(name, {repository, ref: null, demo: false, text: turn.query.text}), "book"));
+    }
+    parent.append(choicesBox);
+    return;
+  }
   if (turn.result.tool === "account_activity") {
     renderAccount(parent, turn);
     return;
@@ -360,6 +374,39 @@ function renderResult(parent, turn) {
   const ref = d.ref || "the default branch";
   const count = d.totals;
   switch (tool) {
+    case "project_answer": {
+      say(d.summary);
+      if (d.note) say(d.note, "note");
+      if (d.readme != null) {
+        const list = element("div", "result");
+        const head = element("div", "file-head");
+        head.append(icon("file"), element("span", "clip", "README · " + d.commit_sha.slice(0, 7)));
+        list.append(head, element("pre", "readme-text", d.readme || "(Empty README)"));
+        parent.append(list);
+        if (d.next_offset != null) {
+          turn.more = {...turn.query, text: "Read the README", offset: d.next_offset, ref: d.commit_sha};
+          links.prepend(button("chip", "Continue README", () => ask("Continue README", turn.more)));
+        }
+      }
+      for (const item of d.sources) {
+        const source = link(item.url, d, item.text ? "citation" : "chip");
+        if (item.text) {
+          const passage = element("blockquote", "passage");
+          passage.append(element("p", "", item.text));
+          const label = source || element("span", "citation");
+          label.append(item.label);
+          if (source) label.append(icon("arrow", true));
+          passage.append(label);
+          parent.append(passage);
+        } else if (source) {
+          source.append(item.label, icon("arrow", true));
+          links.prepend(source);
+        }
+      }
+      if (d.readme == null && d.commit_sha) follow("Read README", "Read the README");
+      if (d.commit_sha) follow("Browse files", "List files");
+      break;
+    }
     case "repository_overview": {
       say(d.description || d.repository + " has no description on GitHub.");
       const list = element("div", "result");
@@ -518,8 +565,8 @@ function draw() {
   drawChoices(account);
   $("intro").querySelector("h1").textContent = account ? "Ask about Sabarish’s GitHub" : "Ask your repository";
   $("intro").querySelector("p").textContent = account ?
-    "Explore public projects, commits, and activity in one chat." :
-    "Explore code, commits, and open work in one chat.";
+    "Name a project or paste its GitHub link. Ask follow-ups in your own words." :
+    "Ask what it does, how it works or how many commits it has.";
   $("repo-text").replaceChildren(element("span", "owner", owner + " / "), element("b", "", repo));
   $("repo").title = config.fixed ? current.repository : "Switch repository";
   $("repo-down").toggleAttribute("hidden", config.fixed);
@@ -531,10 +578,11 @@ function draw() {
   $("repo").disabled = !!current.pending || config.fixed;
   $("stage").classList.toggle("start", start);
   $("intro").hidden = !start;
+  $("examples-label").hidden = !start;
   $("suggestions").hidden = !start;
   $("hint").hidden = start;
   $("thread").hidden = start;
-  $("question").placeholder = start ? (account ? "Ask about any of my public projects…" : "Ask about this repository…") : "Ask a follow-up…";
+  $("question").placeholder = start ? (account ? "What does Git MCP do?" : "What would you like to know about this project?") : "Ask a follow-up…";
   $("thread").replaceChildren(...current.turns.map(renderTurn));
   historyList();
   updateSend();
@@ -552,31 +600,32 @@ function contextFor(question, previous) {
     return {repository: null, ref: null, demo: false};
   }
   if (current.demo) return {};
-  if (current.repository && !/\b(?:in|from|for|on) (?:this|the) (?:repo|project|repository)\b/i.test(question)
+  if (current.repository && !/\b(?:how many|total|number of|count)\b/i.test(question)
+      && !/\b(?:in|from|for|on) (?:this|the) (?:repo|project|repository)\b/i.test(question)
       && /\b(?:my (?:full |public |recent |latest |last |open |\d+ )*(?:activity|events?|profile|commits?|commit messages?|issues?|pull requests?|prs?|languages?|followers)|what did i (?:do|work on))\b/i.test(question)) {
     return {repository: null, ref: null, demo: false};
   }
   // Follow-ups only use validated repository identifiers, never message or file text.
   const report = previous?.result?.data;
   const items = report?.sections?.length ? report.sections.flatMap(section => section.items) : report?.view && report.items;
-  const which = question.match(/\b(first|second|third|fourth|fifth)\b/i);
-  if (which && items?.length) {
-    const index = ["first","second","third","fourth","fifth"].indexOf(which[1].toLowerCase());
-    if (items[index]) {
-      const task = /files|folders/i.test(question) ? "List files" : /readme/i.test(question) ?
-        "Read README.md" : /commits/i.test(question) ? "Show latest commits" : "Repository overview";
-      return {text: task, repository: items[index].repository, ref: null};
-    }
+  const which = question.match(/\b(first|second|third|fourth|fifth|sixth|seventh|eighth)\b/i);
+  const index = which ? ["first","second","third","fourth","fifth","sixth","seventh","eighth"].indexOf(which[1].toLowerCase()) : -1;
+  if (previous?.result?.tool === "choose_repository") {
+    const clean = text => text.toLowerCase().replace(/[^a-z0-9]/g, "");
+    const exact = report.choices.filter(name => name === question || name.split("/")[1] === question);
+    const named = exact.length ? exact : report.choices.filter(name => [clean(name), clean(name.split("/")[1])].includes(clean(question)));
+    const repository = index >= 0 ? report.choices[index] : named.length === 1 ? named[0] : null;
+    if (repository) return {repository, text: previous.query.text, ref: null};
+    if (/^[\w.-]+$/.test(question)) return {text: previous.query.text + " " + question, ref: null};
   }
-  const open = question.match(/^(?:open|explore|switch to|tell me about) (?:the )?(?:(?:repo|project) )?([\w.-]+(?:\/[\w.-]+)?)\??$/i);
-  const specific = question.match(/^(.+?) (?:in|for|from) (?:the )?(?:repo(?:sitory)? )?([\w.-]+(?:\/[\w.-]+)?)\??$/i);
-  const name = open?.[1] || specific?.[2];
-  if (name && !/^(?:issues?|pulls?|prs?|files?|repo|github|git|project|me|it|this|today|yesterday|main|readme(?:\.md)?)$/i.test(name)) {
-    const explicit = name.includes("/") && name.toLowerCase().startsWith(config.account.toLowerCase() + "/");
-    if ((open && !name.includes("/")) || explicit || (!current.repository && !name.includes("/"))) {
-      return {repository: explicit ? name : config.account + "/" + name, ref: null,
-        text: open ? "Repository overview" : specific[1]};
-    }
+  if (items?.length && (index >= 0 || (items.length === 1 && /\b(?:this|that|its|it)\b/i.test(question)))) {
+    const entry = items[Math.max(0, index)];
+    if (entry) return {text: question.replace(/\b(?:the )?(?:first|second|third|fourth|fifth|sixth|seventh|eighth)(?: (?:one|project|repository|repo))?\b/i,
+      "this repository"), repository: entry.repository, ref: null};
+  }
+  if (current.repository && previous?.result?.tool === "project_answer" && report.commit_count != null &&
+      /^(?:(?:and|what about|how about) )?(?:today|yesterday|this week|this month|last 7 days|last 30 days)\??$/i.test(question)) {
+    return {text: "How many commits " + question};
   }
   if (!current.repository && report?.view && /^(?:and |what about )?(today|yesterday|this week|this month|last 7 days|last 30 days)\??$/i.test(question)) {
     const view = reportViews[report.view];
@@ -617,6 +666,14 @@ async function ask(label, options = {}) {
     const answer = await response.json();
     if (response.ok) {
       turn.result = answer;
+      if (answer.tool === "choose_repository") return;
+      // The server can resolve a named project in an account question or change
+      // projects mid-thread. Persist that scope only after a successful reply.
+      if (answer.data.repository && query.repository !== answer.data.repository) {
+        query.repository = answer.data.repository;
+        query.scope = "repository";
+        query.ref = null;
+      }
       if (chat.repository !== query.repository || chat.demo !== query.demo) {
         chat.repository = query.repository;
         chat.demo = query.demo;

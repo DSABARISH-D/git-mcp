@@ -23,7 +23,7 @@ class Question(BaseModel):
     ref: str | None = Field(default=None, min_length=1, max_length=200)
     selection: Selection | None = None
     page: int = Field(default=1, ge=1, le=10000)
-    offset: int = Field(default=0, ge=0, le=100000)
+    offset: int = Field(default=0, ge=0, le=262144)
 
 
 HELP = (
@@ -43,7 +43,7 @@ def _file(question: Question, path: str, directory: bool, ref: str | None) -> tu
     return "preview_file", {"path": path, "ref": ref, "max_chars": 4000}
 
 
-def _text(question: Question) -> str:
+def checked_text(question: Question) -> str:
     text = question.text.strip().rstrip("?!.").strip().replace("’", "'").replace("\x60", "")
     text = re.sub(r"\s+", " ", text)
     if not text:
@@ -60,7 +60,7 @@ def route(question: Question, *, model: bool = False) -> tuple[str, dict]:
     if question.selection:
         item = question.selection
         return _file(question, item.path, item.kind == "directory", ref)
-    text = _text(question)
+    text = checked_text(question)
 
     pair = re.search(
         rf"(?:compare|diff|difference between|changes between)\s+({REF})(?:\s+(?:to|with|and|vs\.?|against)\s+|\s+)({REF})$",
@@ -87,7 +87,7 @@ def route(question: Question, *, model: bool = False) -> tuple[str, dict]:
         where = re.search(r"\b(?:files|folders|directories)(?: are)? (?:in|inside|under) (?:the )?(.+)$", text, re.I)
         folder = where[1] if where else ""
         folder = re.sub(r" (?:folder|directory)$", "", folder, flags=re.I)
-        if folder.lower() in {"root", "the root", "root directory", "repository", "repo", "this repo", "/"}:
+        if folder.lower() in {"root", "the root", "root directory", "repository", "repo", "this repo", "this repository", "this project", "/"}:
             folder = ""
         return _file(question, folder, True, ref)
     folder = re.fullmatch(r"(?:browse|list directory|show folder|show directory|what's in|what is in)\s+(.+)", text, re.I)
@@ -147,9 +147,23 @@ LANGUAGES = (
 )
 
 
+def period_for(words: str) -> str | None:
+    for pattern, value in (
+        (r"today", "today"), (r"yesterday", "yesterday"),
+        (r"this week", "this week"), (r"this month", "this month"),
+        (r"(?:last|past) (?:7 days|seven days|week)|weekly", "last 7 days"),
+        (r"(?:last|past) (?:30 days|month)|monthly", "last 30 days"),
+    ):
+        if re.search(r"\b(?:" + pattern + r")\b", words):
+            return value
+    if re.search(r"\b(?:\d+ days?|20\d\d|last year|this year)\b", words):
+        raise ValueError("Try today, yesterday, this week, this month, the last 7 days or the last 30 days.")
+    return None
+
+
 def account_route(question: Question) -> tuple[str, dict]:
     """Only structured filters reach GitHub. Never interpolate the raw question."""
-    words = _text(question).casefold()
+    words = checked_text(question).casefold()
     if question.ref or question.selection or question.offset:
         raise ValueError("Choose a repository before selecting a branch or file.")
     if re.search(r"\b(?:private|inbox|direct messages?|chat (?:messages?|history))\b", words):
@@ -164,17 +178,8 @@ def account_route(question: Question) -> tuple[str, dict]:
     if not count and re.search(r"\b(?:latest|last|newest) (?:git )?(?:commit|message|project|repository)\b", words):
         limit = 1
     args = {"page": question.page, "limit": limit}
-    for pattern, value in (
-        (r"today", "today"), (r"yesterday", "yesterday"),
-        (r"this week", "this week"), (r"this month", "this month"),
-        (r"(?:last|past) (?:7 days|seven days|week)|weekly", "last 7 days"),
-        (r"(?:last|past) (?:30 days|month)|monthly", "last 30 days"),
-    ):
-        if re.search(r"\b(?:" + pattern + r")\b", words):
-            args["period"] = value
-            break
-    if "period" not in args and re.search(r"\b(?:\d+ days?|20\d\d|last year|this year)\b", words):
-        raise ValueError("Try today, yesterday, this week, this month, the last 7 days or the last 30 days.")
+    if period := period_for(words):
+        args["period"] = period
 
     lang = next((s for s in LANGUAGES if re.search(r"(?<![\w+#])" + re.escape(s.casefold()) + r"(?![\w+#])", words)), None)
     if re.search(r"\b(?:issues?|bugs?|tickets?|prs?|pull[- ]?requests?)\b", words):

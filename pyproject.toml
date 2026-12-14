@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "git-mcp-brief"
 version = "0.1.0"
-description = "Give an MCP client a read-only view of one GitHub repository."
+description = "Answer questions about GitHub projects and public activity with read-only MCP tools."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [

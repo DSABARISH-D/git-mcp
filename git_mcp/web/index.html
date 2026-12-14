@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Git MCP · Repository chat</title>
+  <title>Git MCP · Ask about Sabarish’s projects</title>
   <meta name="description" content="Explore public GitHub repositories in a read-only chat. Read commit messages, browse files, compare branches and follow links back to GitHub.">
   <link rel="icon" href="/mark.svg">
   <link rel="stylesheet" href="/chat.css">
@@ -108,7 +108,8 @@
             <button type="submit" id="send" title="Send message" aria-label="Send message" disabled><svg class="icon"><use href="#i-send"/></svg></button>
           </div>
         </form>
-        <div id="suggestions"></div>
+        <div id="examples-label">Example questions</div>
+        <div id="suggestions" aria-labelledby="examples-label"></div>
         <div id="hint" hidden>Enter to send · Shift + Enter for a new line</div>
       </div>
     </div>

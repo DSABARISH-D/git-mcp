@@ -1,6 +1,9 @@
 """GitHub network boundary for repository tools and anonymous public account reports."""
 
 import re
+import time
+from dataclasses import dataclass
+from urllib.parse import parse_qs, urlsplit
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Literal
@@ -27,6 +30,38 @@ class GitHubError(Exception):
     """A short error suitable for the client, without HTTP bodies or credentials."""
 
 
+class NotFound(GitHubError):
+    """GitHub could not find or disclose the requested object."""
+
+
+@dataclass(frozen=True)
+class History:
+    head: str | None
+    count: int | None
+    tree: str | None = None
+
+
+class PublicReads:
+    """Short-lived public API responses. Never store questions, credentials or failures."""
+
+    def __init__(self):
+        self.entries: dict[str, tuple[float, httpx.Response]] = {}
+
+    def get(self, key: str) -> httpx.Response | None:
+        if key in self.entries:
+            expires, response = self.entries[key]
+            if expires > time.monotonic():
+                return response
+            del self.entries[key]
+        return None
+
+    def save(self, key: str, response: httpx.Response):
+        if len(response.content) <= 400_000:
+            if len(self.entries) >= 48:
+                self.entries.pop(next(iter(self.entries)))
+            self.entries[key] = time.monotonic() + 45, response
+
+
 def checked_sha(value: str) -> str:
     if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", value):
         raise ValueError("Invalid Git object SHA.")
@@ -47,7 +82,7 @@ async def connect(
     token: str | None = None,
     *,
     demo: bool = False,
-    transport: httpx.AsyncBaseTransport | None = None,
+    transport: httpx.AsyncBaseTransport | None = None, cache: PublicReads | None = None,
 ) -> AsyncIterator["GitHub"]:
     """Use one connection pool per server process. Demo mode always stays offline."""
     if demo:
@@ -73,7 +108,9 @@ async def connect(
         follow_redirects=False,
         transport=transport,
     ) as client:
-        yield GitHub(repository, client, "demo" if demo else "github")
+        github = GitHub(repository, client, "demo" if demo else "github")
+        github.cache = cache if not demo and not token else None
+        yield github
 
 
 class GitHub:
@@ -84,6 +121,7 @@ class GitHub:
         self.source = source
         self.client = client
         self.base_url = f"https://api.github.com/repos/{repository}"
+        self.cache: PublicReads | None = None
 
     async def _get(self, path: str, **params: str | int) -> httpx.Response:
         return await self._request(self.base_url, path, **params)
@@ -102,6 +140,19 @@ class GitHub:
         return await self._request("https://api.github.com", paths[feed], **params)
 
     async def _request(self, base: str, path: str, **params: str | int) -> httpx.Response:
+        # Restrict shared entries to anonymous, reusable public project data.
+        cache = self.cache if (
+            "authorization" not in self.client.headers and (
+                path == f"/users/{PUBLIC_ACCOUNT}/repos" or
+                (self.repository.startswith(PUBLIC_ACCOUNT + "/") and
+                 (path in {"", "/commits", "/readme", "/languages"} or
+                  path.startswith(("/git/trees/", "/git/blobs/"))) and
+                 not {"since", "until"}.intersection(params))
+            )
+        ) else None
+        key = str(httpx.URL(base + path, params=params))
+        if cache and (cached := cache.get(key)) is not None:
+            return cached
         # Paths come from fixed endpoints. Query values are encoded by httpx.
         try:
             response = await self.client.get(base + path, params=params)
@@ -112,6 +163,8 @@ class GitHub:
 
         status = response.status_code
         if status == 200:
+            if cache:
+                cache.save(key, response)
             return response
         limited = (
             response.headers.get("x-ratelimit-remaining") == "0"
@@ -131,6 +184,8 @@ class GitHub:
             404: "Repository, ref or object not found, or access denied.",
             422: "GitHub could not resolve the requested ref or parameters.",
         }
+        if status == 404:
+            raise NotFound(messages[404])
         if response.is_redirect:
             raise GitHubError("Repository moved. Update GIT_MCP_REPO to the current name.")
         raise GitHubError(messages.get(status, f"GitHub returned HTTP {status}."))
@@ -259,6 +314,67 @@ class GitHub:
             )
         except (KeyError, TypeError, ValueError):
             raise GitHubError("GitHub returned invalid pull request data.") from None
+
+    async def history(self, ref: str | None, **filters: str) -> History:
+        """One item per page makes the last page number the exact count."""
+        if ref:
+            filters["sha"] = ref
+        first = await self._get("/commits", per_page=1, page=1, **filters)
+        try:
+            rows = first.json()
+            if not isinstance(rows, list) or len(rows) > 1:
+                raise ValueError
+            if not rows:
+                return History(None, 0)
+            head = checked_sha(rows[0]["sha"])
+            tree = rows[0].get("commit", {}).get("tree", {}).get("sha")
+            links = first.links
+            if "last" in links:
+                # Inspect pagination only. Never request a URL supplied in a header.
+                url = urlsplit(links["last"]["url"])
+                params = parse_qs(url.query)
+                if (url.scheme != "https" or url.netloc != "api.github.com"
+                        or (url.path != first.request.url.path and
+                            not re.fullmatch(r"/repositories/[0-9]+/commits", url.path))
+                        or params.get("per_page") != ["1"]
+                        or len(params.get("page", [])) != 1):
+                    return History(head, None, tree)
+                last = params["page"][0]
+                return History(head, int(last) if re.fullmatch(r"[1-9][0-9]{0,9}", last) else None, tree)
+            if "next" not in links:
+                return History(head, 1, tree)
+            # Some endpoints omit the last link. Pin a bounded scan to this revision.
+            filters["sha"] = head
+            total = 0
+            for page in range(1, 4):
+                batch, more = await self._list_page("/commits", 100, page, **filters)
+                if not batch or (page == 1 and batch[0]["sha"] != head):
+                    return History(head, None, tree)
+                total += len(batch)
+                if not more:
+                    return History(head, total, tree)
+            return History(head, None, tree)
+        except (ValueError, KeyError, TypeError, AttributeError):
+            raise GitHubError("GitHub returned invalid commit history.") from None
+
+    async def readme(self, sha: str) -> dict:
+        response = await self._get("/readme", ref=checked_sha(sha))
+        try:
+            data = response.json()
+            if isinstance(data, dict) and data.get("type") == "file":
+                return data
+        except ValueError:
+            pass
+        raise GitHubError("GitHub did not return a regular README file.")
+
+    async def languages(self) -> list[str]:
+        try:
+            data = (await self._get("/languages")).json()
+            if isinstance(data, dict) and all(type(size) is int and size >= 0 for size in data.values()):
+                return sorted(data, key=data.get, reverse=True)[:12]
+        except ValueError:
+            pass
+        raise GitHubError("GitHub returned invalid language data.")
 
     async def resolve_ref(self, ref: str | None) -> tuple[str, str]:
         """Resolve once so a moving branch cannot mix data from different commits."""

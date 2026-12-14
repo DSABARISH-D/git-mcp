@@ -2,18 +2,17 @@
 
 [![Test Git MCP](https://github.com/DSABARISH-D/git-mcp/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/DSABARISH-D/git-mcp/actions/workflows/tests.yml)
 
-**Explore Sabarish’s public GitHub activity across projects, then inspect the code in the same chat.**
+Git MCP lets a recruiter ask about Sabarish’s public GitHub projects in one conversation. It reads project documentation, checks commit totals and links each answer to GitHub so a reader can verify it.
 
-[**Open the live chat**](https://git-mcp-sabarish.vercel.app/) · No installation or sign-in required.
+The web app connects a JavaScript chat interface to a Python Model Context Protocol (MCP) server. It retrieves public data from GitHub’s REST API. The hosted chat works without an AI subscription or GitHub sign-in.
 
-Select **Show my GitHub activity**. Ask **“List my Python projects”**, then
-**“Open git-mcp”** and **“Show its files”**. Select **All activity** to
-return to the account. Your earlier replies stay in the conversation.
+[**Open the live chat**](https://git-mcp-sabarish.vercel.app/)
 
-The website and local clients use the same Python
-[Model Context Protocol](https://modelcontextprotocol.io/) server. It provides
-eight read-only repository tools and a stand-up prompt. The anonymous chat
-also uses an account tool for public GitHub reports.
+## Features
+
+A recruiter can move from a portfolio overview to one repository, read its README and check how many commits it has without losing the conversation. Project answers cite GitHub files and commit history.
+
+Developers can browse files at a fixed revision, compare branches, review open issues and pull requests, and generate a linked stand-up briefing.
 
 [GitHub chat](#chat-with-github) · [Two-minute demo](#two-minute-demo) · [Live GitHub](#query-github) · [Tool reference](#available-tools) · [Architecture](#architecture) · [Tests](#automated-checks)
 
@@ -22,6 +21,27 @@ also uses an account tool for public GitHub reports.
 The [public chat](https://git-mcp-sabarish.vercel.app/) opens on
 [DSABARISH-D](https://github.com/DSABARISH-D). “My” refers to this account
 for every visitor. Use the GitHub links to check individual results.
+
+### Try an interview in one chat
+
+Type a question in your own words. A project name, owner/repository pair
+or GitHub repository URL can appear inside the question. The suggestions
+are examples. If a name matches several projects, pick one or type its full name.
+
+| Type this | What the chat should do |
+| --- | --- |
+| Tell me about Git MCP | Explain the project from its README, show the language and count commits on the default branch. |
+| How many commits does it have? | Give the branch total, including other authors, with a history link. |
+| How many commits did Sabarish make here? | Filter the same history by the GitHub author `DSABARISH-D`. |
+| Show me its README | Display the file with a link to the exact revision. Type “continue” to read the next section. |
+| How is it tested? | Find related passages in the README with links to their source lines. |
+| What tech stack does it use? | Check GitHub’s language breakdown and dependency names from supported manifests. |
+| Read the README of CivicConnect | Switch to `Civic-Issue-Reporting-App` without starting a new chat. |
+
+Use **All activity** to return to the account. Select an earlier result
+to revisit that project. Date filters use India time.
+
+### Ask about the account
 
 | Ask about the account | What the answer covers |
 | --- | --- |
@@ -50,11 +70,13 @@ ID under the message box to change the revision for code and commits.
 | Give me a stand-up | Review the last 48 hours of commits and current open work. |
 | Compare main and review | In the sample repository, click the modified test to inspect its new import. |
 
-**Public demo limits.** The hosted server processes each question and reads
-public repositories without a token. The chat uses question matching to
-choose a tool and displays the GitHub records directly. Chat history stays
-in the browser tab and clears on reload. Never enter secrets. Repeated
-account queries can reuse public results for 45 seconds. GitHub’s public
+**Public demo limits.** The server reads public GitHub data without a token.
+It ranks README passages by the words in the question, related terms and
+section headings. It shows the sources and flags missing information.
+It cannot verify claims about personal responsibility, production usage
+or business impact from commit counts alone. Chat history stays in the
+browser tab and clears on reload. Never enter secrets. Repeated public
+queries can reuse GitHub results for 45 seconds. GitHub’s public
 event feed shows recent activity and can lag. Commit search covers indexed
 default branches. A repository’s last push can come from a collaborator.
 If GitHub limits requests, use **Try sample** to explore the fictional repository.
@@ -75,9 +97,9 @@ Setting `GIT_MCP_REPO` or `GIT_MCP_TOKEN` at launch locks the app to one reposit
 Keep any token in the server environment. Never paste it into chat.
 Use `python -m git_mcp.chat --demo` to force offline mode.
 
-**Optional AI summaries.** By default, [question matching](git_mcp/questions.py)
-handles common requests and shows the retrieved records directly. It does
-not reason across the whole codebase. If you already run Ollama with a
+**Optional AI summaries.** The [project answer tool](git_mcp/answers.py)
+uses GitHub metadata and document retrieval. It does not read the entire
+codebase. If you already run Ollama with a
 downloaded model, try `python -m git_mcp.chat --ollama qwen3.5:4b`.
 On Windows, use `.\start-chat.cmd --ollama qwen3.5:4b` in PowerShell from the extracted folder.
 This sends the question and up to 12,000 characters of retrieved data to
@@ -141,7 +163,7 @@ Omit `--review` to see the available tools, recent commits and a README preview.
 
 ```text
 Offline demo (fictional repository)
-Tools: repository_overview, recent_commits, list_directory, preview_file, list_open_issues, list_open_pull_requests, compare_refs, project_briefing
+Tools: repository_overview, project_answer, recent_commits, list_directory, preview_file, list_open_issues, list_open_pull_requests, compare_refs, project_briefing
 demo-owner/campus-library · Python · main
   aaaaaaa  Fix overdue counts for books returned today (Mira)
   bbbbbbb  Add tests for the return deadline (Dev)
@@ -295,6 +317,7 @@ the following repository tools only.
 | Tool | Inputs | Result |
 | --- | --- | --- |
 | `repository_overview` | None | Default branch, visibility, language, description, stars, forks, last push and link |
+| `project_answer` | Question, optional `ref` and `offset` | Project explanation, commit count, README text or matched passages with source links and coverage notes |
 | `recent_commits` | Optional `ref` (branch or SHA), `limit` (1–20, default 5), `page` (default 1), `include_messages` (default false) | Subjects, authors, dates, full SHAs, links and `next_page`. With messages enabled, check `message_truncated` for previews over 2,000 characters. |
 | `list_directory` | Optional `path` (root by default), `ref`, `limit` (1–100, default 30), `offset` (default 0) | Directories first, entry kinds, sizes, SHAs, directory link and `next_offset` |
 | `preview_file` | Required `path`, optional `ref`, `max_chars` (1–8,000, default 2,000) | UTF-8 text, byte size, file SHA, commit SHA, permanent link and `truncated` |
@@ -400,7 +423,35 @@ try the fictional repository. In other stdio clients, use the same interpreter
 and arguments. Running `python -m git_mcp` on its own waits for MCP messages.
 Use `python -m git_mcp.demo` for human-readable output.
 
+## Project answers
+
+The [conversation handler](git_mcp/conversation.py) matches the question
+against current public repository names, allowing spaces, underscores
+and hyphens. It also recognizes CivicConnect, the title used in that
+project’s README. A selected project stays attached to later questions
+until the visitor switches. Each request opens a fresh read-only MCP session.
+
+The [answer tool](git_mcp/answers.py) reads the default or selected branch.
+It asks GitHub for one commit per page and reads the last page number.
+When GitHub provides only a next link, it scans up to three pages of 100
+commits pinned to the same revision. The tool labels an uncertain total
+as unavailable. A branch total counts commits reachable from that revision.
+The account view uses GitHub’s author search, which has different coverage.
+
+The tool reads GitHub’s preferred README at the resolved commit, including
+supported names such as `README.rst` and locations such as `docs/`.
+It searches up to 256 KiB of UTF-8 text and displays up to 5,000 characters
+per page. A follow-up page keeps the same commit. The
+[passage ranker](git_mcp/evidence.py) weights uncommon matching terms
+and headings, then returns short excerpts. When the README has no matching passage,
+it can check up to two small root documents such as `ARCHITECTURE.md` or `ROADMAP.md`.
+For technology questions, the tool can also read
+dependency names from regular root files named `pyproject.toml`,
+`package.json` and `requirements.txt`. No project code runs on the server.
+
 ## Architecture
+
+The web stack uses JavaScript, HTML and CSS in the browser. Python runs the Starlette web app and the MCP server. The server calls the GitHub REST API with HTTPX and validates its results with Pydantic. Vercel hosts the public site.
 
 The CLI and editor clients use standard input and output. The browser
 talks to a Python app that opens an in-memory MCP session for each question.
@@ -411,7 +462,7 @@ flowchart TD
     Client["Demo CLI or MCP client"] <-->|"stdio"| Server["Python FastMCP server"]
     Chat["Browser chat"] <-->|"HTTP"| App["Hosted or local Python app"]
     App <-->|"In-memory MCP"| Server
-    Server --> Tools["Browsing, triage and comparison"]
+    Server --> Tools["Project answers, browsing, triage and comparison"]
     Server --> Briefing["Project briefing and stand-up prompt"]
     Tools --> Adapter["GitHub client"]
     Briefing --> Adapter
@@ -424,19 +475,21 @@ flowchart TD
 - [Public entry point](git_mcp/hosted.py) runs on Vercel. The [project configuration](pyproject.toml) points to the ASGI app. It accepts questions from the same HTTPS origin on assigned domains and ignores local credentials and Ollama settings.
 - [GitHub client](git_mcp/github.py) makes GET requests to a fixed API host with a timeout. It does not follow redirects or send raw error bodies to the assistant.
 - [Result models](git_mcp/models.py) define the fields clients can see. Tool callers cannot choose a new repository or supply credentials.
-- [Repository browser](git_mcp/contents.py) resolves the ref once and follows Git tree IDs. Each nested directory takes one additional API request. Only a preview downloads a file blob.
+- [Repository browser](git_mcp/contents.py) resolves the ref once and follows Git tree IDs. Each nested directory takes one additional API request. A preview downloads the selected regular file blob.
 - [Comparison](git_mcp/comparison.py) builds the change map from file metadata and omits patch text.
 - [Briefing](git_mcp/briefing.py) reads three sources concurrently and preserves the results from each successful request.
 - [Demo client](git_mcp/demo.py) uses the comparison's merge base and head commit for both previews in `--review`. It builds the test diff locally. [Fixtures](git_mcp/fixtures.py) supply the offline responses.
 
 ### Limitations
 
-- Each MCP session reads one GitHub repository. It cannot see uncommitted changes, modify the repository or execute its code. Treat repository text as untrusted data.
+- A repository question reads one selected project. Account reports can span public projects. The tools cannot see uncommitted changes, modify repositories or execute code. Treat repository text as untrusted data.
 - A branch can move between calls. Use the returned commit ID when following a link or previewing another file. File previews accept regular UTF-8 files up to 256 KiB and return at most 8,000 characters.
 - [Change maps](#read-a-change-map) flag the 300-file boundary. A test-like path is a clue for review. The server has no test runner.
 - [Briefings](#read-a-briefing) combine historical commits with current open work. Rate limits, missing permissions and bounded pages can leave gaps. Check each section's status before reporting that nothing happened.
 
 ## Automated checks
+
+Git MCP is tested with Python’s unittest framework and Playwright in Chrome. GitHub Actions checks the installed package on Windows and Linux and reads the pushed revision through MCP.
 
 Run the network-free suite with the virtual environment's Python interpreter.
 
@@ -456,7 +509,9 @@ previous commit when available.
 
 The [account tests](tests/test_account.py) cover multi-project reports,
 public-only access, date filters, pagination and partial GitHub outages.
-The [chat tests](tests/test_chat.py) cover all eight repository tools, source selection,
+The [interview tests](tests/test_answers.py) check project matching, commit totals,
+README retrieval, citations, missing data and bounded dependency parsing.
+The [chat tests](tests/test_chat.py) cover the original eight tools, source selection,
 input checks and model fallback. [Hosted tests](tests/test_hosted.py) check
 origin restrictions, anonymous reads and commit message limits. A separate [Chrome check](tests/browser_chat.py)
 uses fixtures to test account and project follow-ups in one conversation,
