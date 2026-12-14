@@ -40,7 +40,8 @@ class PublicGitHub:
         self.requests = []
         self.readme = README
         self.total = 127
-        self.doc = "# Notifications\nReminders are queued for email delivery after five days."
+        self.doc = ("# Notifications\nReminders are queued for email delivery after five days."
+                    "\n\n# Roadmap\nMake the site installable. Add offline drafts.")
         self.header = None
         self.manifest = '{"dependencies":{"react":"^19","vite":"^6"},"scripts":{"build":"never run"}}'
 
@@ -148,6 +149,16 @@ class AnswerTests(unittest.IsolatedAsyncioTestCase):
         missing = await self.ask("How much annual revenue did it generate?", REPO)
         self.assertIn("couldn’t verify", missing["summary"])
         self.assertTrue(all(not s["text"] for s in missing["sources"]))
+
+    async def test_common_verbs_and_nearby_technologies_do_not_establish_facts(self):
+        for question in ("How much revenue did it make?", "Does it use MongoDB for storage?"):
+            with self.subTest(question=question):
+                reply = await self.ask(question, REPO)
+                self.assertIn("couldn’t verify", reply["summary"])
+                self.assertNotIn("default branch", reply["summary"])
+                self.assertFalse(any(s["text"] for s in reply["sources"]))
+        proof = await self.ask("Does it use SQLite for storage?", REPO)
+        self.assertIn("SQLite", proof["sources"][0]["text"])
 
     async def test_root_document_when_the_readme_lacks_an_answer(self):
         data = await self.ask("Which notifications go through email?", REPO)

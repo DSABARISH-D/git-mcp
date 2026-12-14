@@ -32,6 +32,8 @@ please can could would should give tell explain show about how what does do did 
 where why any with into used use using work works project projects repository repo application
 app readme file md sabarish dsabarish details more also want need know here implemented made
 main key top important major specific especially primary really exactly currently kind example
+make makes making much many generate generates generated get gets getting earn earns earned have
+happen happens done given provide provided provides say says find actually based according
 """.split())
 
 
@@ -107,7 +109,17 @@ def passages(markdown: str) -> list[Passage]:
 
 def rank(question: str, blocks: list[Passage], limit: int = 3) -> list[Passage]:
     """Rank exact term matches above synonyms and give rare terms more weight."""
-    wanted = terms(question)
+    # Filler verbs and the name of a hosting site cannot support a claim.
+    # Require literal evidence for a named technology in a yes/no question,
+    # even if another database, platform or library belongs to the same group.
+    wanted = terms(question) - {"github", "information", "info", "detail", "overview"}
+    if not wanted:
+        return []
+    named = re.search(
+        r"\b(?:uses?|using|built (?:with|on)|supports?|integrates? with)\s+(?:the |an? )?([a-z0-9][a-z0-9+#]*)",
+        question, re.I,
+    )
+    required = terms(named[1]) & wanted if named else set()
     related = set()
     for group in RELATED:
         words = set(group.split())
@@ -120,6 +132,8 @@ def rank(question: str, blocks: list[Passage], limit: int = 3) -> list[Passage]:
 
     def score(pair):
         head, body = pair
+        if required and not required.intersection(head | body):
+            return 0
         overlap = (head | body) & wanted
         nearby = (head | body) & related
         exact = sum(weights[word] * (1.6 if word in head else 1) for word in overlap)

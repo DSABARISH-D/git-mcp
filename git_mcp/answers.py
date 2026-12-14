@@ -44,7 +44,9 @@ def count_question(question: str) -> bool:
 
 
 def wants_file(question: str) -> bool:
-    if README.search(question) and re.search(r"\b(?:show|display|print|fetch|download|contents? of|what is in|what's in)\b", question, re.I):
+    if README.search(question) and re.search(
+            r"\b(?:show|display|print|fetch|download|contents? of|what is in|what's in|"
+            r"what is (?:the |its |your |my )?read[ _-]?me)\b", question, re.I):
         return True
     return bool(README.search(question) and not re.search(
         r"\b(?:summari[sz]e|summary|explain|describe|according|based|why|how (?:do|does|to)|"
@@ -256,8 +258,8 @@ async def project_answer(github: GitHub, question: str, ref: str | None = None,
                 answer.sources.extend(matches)
                 lines.insert(0, f"From {name}’s documentation")
             else:
-                lines.insert(0, "I couldn’t verify that detail in the available documentation.")
-        if meta and (overview or not selected or reading):
+                lines.insert(0, f"I couldn’t verify that detail in {name}’s project documentation.")
+        if meta and (overview or reading or (stack and not selected)):
             language = f" Its primary language is {meta.language}." if meta.language else ""
             lines.append(f"{name} uses {meta.default_branch} as its default branch.{language}")
         if not selected and markdown:
