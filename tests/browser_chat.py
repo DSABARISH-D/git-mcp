@@ -15,12 +15,70 @@ from playwright.sync_api import expect, sync_playwright
 URL = "http://127.0.0.1:8765/"
 
 
+def check_account_chat(page):
+    """Keep the browser test offline and verify the scope of each successive question."""
+    calls = []
+    owner = "DSABARISH-D"
+
+    def respond(route):
+        query = route.request.post_data_json
+        calls.append((query["scope"], query["repository"], query["text"]))
+        if query["scope"] == "account":
+            entries = [
+                {"title": project, "detail": "Python", "repository": f"{owner}/{project}",
+                 "url": f"https://github.com/{owner}/{project}"}
+                for project in ("first-project", "second-project")
+            ]
+            body = {"tool": "account_activity", "data": {
+                "source": "github", "account": owner, "summary": "Two public projects",
+                "view": "repositories", "items": entries, "total": 2,
+            }}
+        else:
+            body = {"tool": "repository_overview", "data": {
+                "source": "github", "repository": query["repository"], "stars": 3, "forks": 1,
+                "visibility": "public", "default_branch": "main", "description": "Project details",
+            }}
+        route.fulfill(json=body)
+
+    page.route("**/ask", respond)
+    try:
+        expect(page.locator("#repo-text")).to_contain_text("All projects")
+        page.get_by_role("button", name="List all my repositories", exact=True).click()
+        expect(page.locator(".account-row")).to_have_count(2)
+        box = page.get_by_role("textbox", name="Ask about the repository")
+        box.fill("Open the second project")
+        box.press("Enter")
+        expect(page.locator("#repo-text")).to_contain_text("second-project")
+        page.locator("#shortcuts").get_by_text("All activity", exact=True).click()
+        expect(page.locator("#repo-text")).to_contain_text("All projects")
+        page.locator(".reply").first.get_by_text("first-project", exact=True).click()
+        expect(page.locator("#repo-text")).to_contain_text("first-project")
+        page.locator(".reply").nth(1).get_by_text("Browse files", exact=True).click()
+        expect(page.locator("#repo-text")).to_contain_text("second-project")
+        expect(page.locator(".turn")).to_have_count(5)
+        expect(page.locator("#history .hist")).to_have_count(1)
+        assert [repository for _, repository, _ in calls] == [
+            None, owner + "/second-project", None, owner + "/first-project", owner + "/second-project",
+        ]
+        assert calls[-1][2] == "List files"
+        box.fill("Show my full activity")
+        box.press("Enter")
+        expect(page.locator("#repo-text")).to_contain_text("All projects")
+        assert calls[-1][:2] == ("account", None)
+        expect(page.locator("#history .hist")).to_have_count(1)
+        print("Account and project navigation stayed in one conversation.")
+    finally:
+        page.unroute("**/ask", respond)
+        page.reload()
+
+
 def exercise(page, output: Path):
     page.set_default_timeout(8000)
     page.goto(URL)
     expect(page.locator("#mode")).to_have_text("Live GitHub")
     expect(page.locator(".suggestion")).to_have_count(4)
     page.screenshot(path=output / "chat.png")
+    check_account_chat(page)
     page.locator("#repo").click()
     page.get_by_role("button", name="Try the offline sample").click()
     expect(page.locator("#mode")).to_have_text("Offline demo")

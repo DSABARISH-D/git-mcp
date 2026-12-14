@@ -1,4 +1,4 @@
-"""The only network boundary. Requests stay on the configured GitHub repository."""
+"""GitHub network boundary for repository tools and anonymous public account reports."""
 
 import re
 from collections.abc import AsyncIterator
@@ -18,6 +18,7 @@ from .models import (
 )
 
 DEFAULT_REPOSITORY = "DSABARISH-D/git-mcp"
+PUBLIC_ACCOUNT = DEFAULT_REPOSITORY.split("/")[0]
 API_VERSION = "2026-03-10"
 MAX_MESSAGE_CHARS = 2000
 
@@ -85,9 +86,25 @@ class GitHub:
         self.base_url = f"https://api.github.com/repos/{repository}"
 
     async def _get(self, path: str, **params: str | int) -> httpx.Response:
+        return await self._request(self.base_url, path, **params)
+
+    async def account_page(self, feed: str, **params: str | int) -> httpx.Response:
+        """The account chat may only read these public endpoints without credentials."""
+        if self.source != "github" or "authorization" in self.client.headers:
+            raise GitHubError("Account queries require an anonymous public connection.")
+        paths = {
+            "profile": f"/users/{PUBLIC_ACCOUNT}",
+            "repositories": f"/users/{PUBLIC_ACCOUNT}/repos",
+            "events": f"/users/{PUBLIC_ACCOUNT}/events/public",
+            "commits": "/search/commits",
+            "work": "/search/issues",
+        }
+        return await self._request("https://api.github.com", paths[feed], **params)
+
+    async def _request(self, base: str, path: str, **params: str | int) -> httpx.Response:
         # Paths come from fixed endpoints. Query values are encoded by httpx.
         try:
-            response = await self.client.get(self.base_url + path, params=params)
+            response = await self.client.get(base + path, params=params)
         except httpx.TimeoutException:
             raise GitHubError("GitHub timed out. Try again later.") from None
         except httpx.RequestError:

@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import json
 import os
+import time
 import webbrowser
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -18,8 +19,8 @@ from starlette.responses import FileResponse, JSONResponse
 from starlette.routing import Route
 
 from .fixtures import DEMO_REPO
-from .github import DEFAULT_REPOSITORY, connect, validate_repository
-from .questions import Question, route
+from .github import DEFAULT_REPOSITORY, PUBLIC_ACCOUNT, connect, validate_repository
+from .questions import Question, account_route, route
 from .server import create_server
 
 WEB = Path(__file__).with_name("web")
@@ -88,6 +89,8 @@ def create_app(
     hosts = public_hosts if hosted else {f"127.0.0.1:{port}", f"localhost:{port}"}
     scheme = "https" if hosted else "http"
     slots = asyncio.Semaphore(4)
+    # Only public structured results are reused. No raw questions or session data.
+    reports: dict[str, tuple[float, dict]] = {}
 
     @asynccontextmanager
     async def lifespan(app):
@@ -104,6 +107,7 @@ def create_app(
             return JSONResponse({
                 "repository": default, "demo": demo, "fixed": fixed,
                 "sample": DEMO_REPO, "model": model, "hosted": hosted,
+                "account": None if fixed else PUBLIC_ACCOUNT,
             }, headers=SECURITY_HEADERS)
         return FileResponse(WEB / name, media_type=MEDIA_TYPES[name], headers=SECURITY_HEADERS)
 
@@ -123,6 +127,11 @@ def create_app(
         except ValidationError:
             return error("Send a question of up to 1,200 characters.")
         offline = demo or query.demo
+        account = query.scope == "account" or (
+            hosted and query.scope is None and not query.repository and not offline
+        )
+        if account and (fixed or offline or query.repository):
+            return error("Account reports require an anonymous account chat.", 403)
         target = query.repository or (DEMO_REPO if offline else default)
         if fixed and (target != default or offline != demo):
             return error("This server is pinned to one repository.", 403)
@@ -130,16 +139,23 @@ def create_app(
             return error("Choose the sample repository for offline mode.")
         try:
             validate_repository(target)
-            tool, args = route(query, model=bool(model and not offline))
+            tool, args = account_route(query) if account else route(query, model=bool(model and not offline))
         except ValueError as exc:
             return error(str(exc))
 
-        # Each conversation can only read its chosen repository. A question cannot
-        # supply a credential, arbitrary URL or tool name.
+        cache_key = json.dumps(args, sort_keys=True) if account and hosted else None
+        if cache_key in reports:
+            expires, report = reports[cache_key]
+            if time.monotonic() < expires:
+                return JSONResponse({"tool": tool, "data": report}, headers=SECURITY_HEADERS)
+            del reports[cache_key]
+
+        # Each question has its own MCP session. Pinned sessions never register
+        # the public account tool, even if the user asks for it by name.
         try:
             async with asyncio.timeout(40), slots:
                 async with connect(target, token, demo=offline, transport=transport) as github:
-                    server = create_server(github)
+                    server = create_server(github, include_account=account)
                     async with create_connected_server_and_client_session(server) as session:
                         result = await session.call_tool(tool, args)
         except TimeoutError:
@@ -151,8 +167,12 @@ def create_app(
             message = message.removeprefix(f"Error executing tool {tool}: ")
             return error(message[:300] or "GitHub could not return this data.", 422)
         data = result.structuredContent
-        if not data or data.get("repository") != target:
-            return error("The result did not match this repository.", 502)
+        if not data or (data.get("account") != PUBLIC_ACCOUNT if account else data.get("repository") != target):
+            return error("The result did not match this GitHub request.", 502)
+        if cache_key and "partial" not in data.get("note", "").lower() and "incomplete" not in data.get("note", ""):
+            if len(reports) >= 48:
+                reports.pop(next(iter(reports)))
+            reports[cache_key] = time.monotonic() + 45, data
         answer = {"tool": tool, "data": data}
         if model and not offline:
             answer["summary"] = await summarize(model, query.text, data)

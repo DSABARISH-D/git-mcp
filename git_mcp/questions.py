@@ -1,4 +1,4 @@
-"""Map plain English and explicit file clicks to the eight read-only MCP tools."""
+"""Map plain English and explicit file clicks to scoped read-only MCP tools."""
 
 import re
 from typing import Literal
@@ -18,6 +18,7 @@ class Question(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     text: str = Field(min_length=1, max_length=1200)
     repository: str | None = Field(default=None, max_length=140)
+    scope: Literal["account", "repository"] | None = None
     demo: bool = False
     ref: str | None = Field(default=None, min_length=1, max_length=200)
     selection: Selection | None = None
@@ -42,13 +43,7 @@ def _file(question: Question, path: str, directory: bool, ref: str | None) -> tu
     return "preview_file", {"path": path, "ref": ref, "max_chars": 4000}
 
 
-def route(question: Question, *, model: bool = False) -> tuple[str, dict]:
-    """Choose one bounded request. Never accept an arbitrary MCP tool or URL."""
-    ref = question.ref
-    if question.selection:
-        item = question.selection
-        return _file(question, item.path, item.kind == "directory", ref)
-
+def _text(question: Question) -> str:
     text = question.text.strip().rstrip("?!.").strip().replace("’", "'").replace("\x60", "")
     text = re.sub(r"\s+", " ", text)
     if not text:
@@ -56,6 +51,16 @@ def route(question: Question, *, model: bool = False) -> tuple[str, dict]:
     if re.match(r"^(?:please\s+)?(?:can you\s+)?(?:delete|remove|write|push|merge|create|close|edit|run)\b",
                 text, re.I):
         raise ValueError("This chat can only read GitHub data. " + HELP)
+    return text
+
+
+def route(question: Question, *, model: bool = False) -> tuple[str, dict]:
+    """Choose one bounded request. Never accept an arbitrary MCP tool or URL."""
+    ref = question.ref
+    if question.selection:
+        item = question.selection
+        return _file(question, item.path, item.kind == "directory", ref)
+    text = _text(question)
 
     pair = re.search(
         rf"(?:compare|diff|difference between|changes between)\s+({REF})(?:\s+(?:to|with|and|vs\.?|against)\s+|\s+)({REF})$",
@@ -134,3 +139,69 @@ def route(question: Question, *, model: bool = False) -> tuple[str, dict]:
         # For an open-ended question, give the optional model actual project documentation.
         return _file(question, "README.md", False, ref)
     raise ValueError(HELP)
+
+
+LANGUAGES = (
+    "Python", "JavaScript", "Java", "TypeScript", "HTML", "CSS", "Jupyter Notebook",
+    "Dart", "Go", "C++", "C#", "C", "Rust", "PHP", "Kotlin", "Swift", "Ruby", "Shell",
+)
+
+
+def account_route(question: Question) -> tuple[str, dict]:
+    """Only structured filters reach GitHub. Never interpolate the raw question."""
+    words = _text(question).casefold()
+    if question.ref or question.selection or question.offset:
+        raise ValueError("Choose a repository before selecting a branch or file.")
+    if re.search(r"\b(?:private|inbox|direct messages?|chat (?:messages?|history))\b", words):
+        raise ValueError("Only public GitHub activity is available here.")
+    count = re.search(
+        r"\b(\d+) (?:most |last |top |latest |recent |open |public |git )*"
+        r"(?:commits?|messages?|events?|repos?|repositories|projects?|issues?|prs?|pull requests?)\b", words,
+    )
+    limit = int(count[1]) if count else 8
+    if not 1 <= limit <= 20:
+        raise ValueError("Choose a number from 1 to 20, then ask for more.")
+    if not count and re.search(r"\b(?:latest|last|newest) (?:git )?(?:commit|message|project|repository)\b", words):
+        limit = 1
+    args = {"page": question.page, "limit": limit}
+    for pattern, value in (
+        (r"today", "today"), (r"yesterday", "yesterday"),
+        (r"this week", "this week"), (r"this month", "this month"),
+        (r"(?:last|past) (?:7 days|seven days|week)|weekly", "last 7 days"),
+        (r"(?:last|past) (?:30 days|month)|monthly", "last 30 days"),
+    ):
+        if re.search(r"\b(?:" + pattern + r")\b", words):
+            args["period"] = value
+            break
+    if "period" not in args and re.search(r"\b(?:\d+ days?|20\d\d|last year|this year)\b", words):
+        raise ValueError("Try today, yesterday, this week, this month, the last 7 days or the last 30 days.")
+
+    lang = next((s for s in LANGUAGES if re.search(r"(?<![\w+#])" + re.escape(s.casefold()) + r"(?![\w+#])", words)), None)
+    if re.search(r"\b(?:issues?|bugs?|tickets?|prs?|pull[- ]?requests?)\b", words):
+        view = "pulls" if re.search(r"\b(?:prs?|pull[- ]?requests?)\b", words) else "issues"
+        args["owned"] = bool(re.search(r"\b(?:across|in|on) (?:all )?(?:my |the )?(?:repos|repositories|projects)\b", words))
+        all_states = re.search(r"\ball (?:my |public )*(?:issues?|bugs?|tickets?|prs?|pull[- ]?requests?)\b", words)
+        args["state"] = "closed" if "closed" in words else "all" if all_states else "open"
+    elif re.search(r"\b(?:commits?|committed|messages?|msgs?)\b", words):
+        view = "commits"
+        args["messages"] = bool(re.search(r"\b(?:messages?|msgs?)\b", words))
+    elif re.search(r"\b(?:followers?|following|profile|about me|who (?:am i|is sabarish))\b", words):
+        view = "profile"
+    elif re.search(r"\b(?:languages?|tech stack|technologies)\b", words):
+        view = "languages"
+    elif re.search(r"\b(?:stars?|starred|popular)\b", words):
+        view = "stars"
+    elif re.search(r"\b(?:events?|active|most activity|pushes|pushed|timeline|history)\b", words):
+        view = "activity"
+    elif re.search(r"\b(?:activity|activities|worked|work on|working|done|did|"
+                   r"updates?|contributions?|changes?|changed|stand[- ]?up|briefing|summary)\b", words):
+        view = "overview"
+    elif lang or re.search(r"\b(?:projects?|repos?|repositories|repository|portfolio|files|readme|code)\b", words):
+        view = "repositories"
+    elif "period" in args or re.search(r"\b(?:github|git|overview|hi|hello|sabarish|dsabarish-d)\b", words):
+        view = "overview"
+    else:
+        raise ValueError("Try “Show my GitHub activity”, “List my repositories” or “Show my latest commits”.")
+    if lang and view in {"languages", "repositories", "stars"}:
+        args["language"] = lang
+    return "account_activity", {"view": view, **args}

@@ -2,30 +2,42 @@
 
 [![Test Git MCP](https://github.com/DSABARISH-D/git-mcp/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/DSABARISH-D/git-mcp/actions/workflows/tests.yml)
 
-**Ask what changed in a GitHub repository, inspect the code and get links to the exact revision.**
+**Explore Sabarish’s public GitHub activity across projects, then inspect the code in the same chat.**
 
 [**Open the live chat**](https://git-mcp-sabarish.vercel.app/) · No installation or sign-in required.
 
-Select **Show the last 3 commit messages**. Open a result to check the message
-on GitHub. Then ask **“List files in git_mcp”** and select `server.py` to read
-it at the same revision as the directory listing.
+Select **Show my GitHub activity**. Ask **“List my Python projects”**, then
+**“Open git-mcp”** and **“Show its files”**. Select **All activity** to
+return to the account. Your earlier replies stay in the conversation.
 
 The website and local clients use the same Python
 [Model Context Protocol](https://modelcontextprotocol.io/) server. It provides
-eight read-only tools and a stand-up prompt for MCP clients.
+eight read-only repository tools and a stand-up prompt. The anonymous chat
+also uses an account tool for public GitHub reports.
 
-[Repository chat](#chat-with-github) · [Two-minute demo](#two-minute-demo) · [Live GitHub](#query-github) · [Tool reference](#available-tools) · [Architecture](#architecture) · [Tests](#automated-checks)
+[GitHub chat](#chat-with-github) · [Two-minute demo](#two-minute-demo) · [Live GitHub](#query-github) · [Tool reference](#available-tools) · [Architecture](#architecture) · [Tests](#automated-checks)
 
 ## Chat with GitHub
 
-The [public chat](https://git-mcp-sabarish.vercel.app/) starts on
-`DSABARISH-D/git-mcp`. Click the repository name to try another public
-GitHub URL or the fictional campus library. Select a branch or paste a
-commit ID under the message box to change the revision for code and commits.
+The [public chat](https://git-mcp-sabarish.vercel.app/) opens on
+[DSABARISH-D](https://github.com/DSABARISH-D). “My” refers to this account
+for every visitor. Use the GitHub links to check individual results.
 
-![Git MCP chat with a repository selector, a question box and shortcuts for commits, pull requests, files and a stand-up](docs/chat.png)
+| Ask about the account | What the answer covers |
+| --- | --- |
+| What did I work on this week? | Projects by latest push, commits credited to the account and recent public events. Date filters use India time. |
+| List all my repositories | Owned public projects, including forks, sorted by last push. Type “more” for the next page or “Open the second project” to explore it. |
+| Show my latest 5 commit messages | Authored commits across public projects, including contributions to other owners’ repositories. |
+| Which languages do I use? | Number of owned projects by primary language. Try “List my Java projects” to narrow the list. |
+| Which projects have the most stars? | Owned projects ranked by stars received. |
+| Show my open pull requests | Public pull requests the account opened. Try “Open issues across all my projects” to include other authors. |
 
-[See a branch comparison in the offline demo](docs/comparison.png) · [View the mobile layout](docs/mobile.png)
+Select any project name or **Explore** beside a result to ask about that
+repository. Use the selector at the top to enter a different public GitHub
+URL or try the fictional campus library. Select a branch or paste a commit
+ID under the message box to change the revision for code and commits.
+
+[Repository view](docs/chat.png) · [Offline branch comparison](docs/comparison.png) · [Mobile layout](docs/mobile.png)
 
 | Ask in the chat | What you can do next |
 | --- | --- |
@@ -41,8 +53,11 @@ commit ID under the message box to change the revision for code and commits.
 **Public demo limits.** The hosted server processes each question and reads
 public repositories without a token. The chat uses question matching to
 choose a tool and displays the GitHub records directly. Chat history stays
-in the browser tab and clears on reload. Never enter secrets. If GitHub
-limits requests, use **Try sample** to explore the fictional repository.
+in the browser tab and clears on reload. Never enter secrets. Repeated
+account queries can reuse public results for 45 seconds. GitHub’s public
+event feed shows recent activity and can lag. Commit search covers indexed
+default branches. A repository’s last push can come from a collaborator.
+If GitHub limits requests, use **Try sample** to explore the fictional repository.
 
 ### Run the chat locally
 
@@ -266,6 +281,17 @@ Only use a client you trust with the returned data.
 
 ## Available tools
 
+The anonymous account view registers [`account_activity`](git_mcp/account.py)
+for `DSABARISH-D`. Its views are `overview`, `repositories`, `languages`,
+`stars`, `activity`, `commits`, `issues`, `pulls` and `profile`. The overview
+combines three independent requests and labels missing sections. Repository
+and event lists scan up to three pages of 100 items each. Search can return
+up to 1,000 matches. Date filters include today, yesterday, this week
+(starting Monday), this month and the last 7 or 30 days.
+
+The command-line MCP server, offline demo and pinned local sessions use
+the following repository tools only.
+
 | Tool | Inputs | Result |
 | --- | --- | --- |
 | `repository_overview` | None | Default branch, visibility, language, description, stars, forks, last push and link |
@@ -378,7 +404,7 @@ Use `python -m git_mcp.demo` for human-readable output.
 
 The CLI and editor clients use standard input and output. The browser
 talks to a Python app that opens an in-memory MCP session for each question.
-Both clients use the same read-only tools.
+The browser and terminal share the same read-only repository tools.
 
 ```mermaid
 flowchart TD
@@ -428,10 +454,13 @@ On pushes to `main`, Linux also reads this repository, previews the server at th
 pushed commit and checks triage, the briefing and the comparison with the
 previous commit when available.
 
-The [chat tests](tests/test_chat.py) cover all eight tools, source selection,
+The [account tests](tests/test_account.py) cover multi-project reports,
+public-only access, date filters, pagination and partial GitHub outages.
+The [chat tests](tests/test_chat.py) cover all eight repository tools, source selection,
 input checks and model fallback. [Hosted tests](tests/test_hosted.py) check
 origin restrictions, anonymous reads and commit message limits. A separate [Chrome check](tests/browser_chat.py)
-uses the offline sample to test desktop and mobile layouts, navigation and errors.
+uses fixtures to test account and project follow-ups in one conversation,
+desktop and mobile layouts, navigation and errors.
 
 The [HTTP tests](tests/test_github.py) cover request construction, pagination,
 empty repositories, redaction and failures. The [browser tests](tests/test_contents.py)
