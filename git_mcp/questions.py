@@ -98,7 +98,12 @@ def route(question: Question, *, model: bool = False) -> tuple[str, dict]:
         return _file(question, path, path.endswith("/"), ref)
 
     words = text.casefold()
-    count = re.search(r"\b(\d{1,4}) (?:latest |(?:most )?recent |open |last )?(?:commits?|issues?|prs?|pull requests?)\b", words)
+    if re.search(r"\b(?:inbox|(?:direct|private|chat) messages?|chat history)\b", words):
+        raise ValueError("I can read Git commit messages. Try “Show the last 3 commit messages”.")
+    count = re.search(
+        r"\b(\d+) (?:latest |(?:most )?recent |open |last )?(?:git )?"
+        r"(?:commits?|messages?|msgs?|issues?|prs?|pull requests?)\b", words,
+    )
     limit = int(count[1]) if count else 5
     if not 1 <= limit <= 20:
         raise ValueError("Choose a number from 1 to 20.")
@@ -113,8 +118,14 @@ def route(question: Question, *, model: bool = False) -> tuple[str, dict]:
         return "list_open_issues", paging
     if pulls:
         return "list_open_pull_requests", paging
-    if re.search(r"\b(?:commits?|committed|pushed|change[ds]?|history|activity|updates|contributors?)\b", words):
-        if not count and re.search(r"\b(?:(?:last|latest|newest) (?:git )?commit|(?:committed|pushed) last)\b", words):
+    messages = bool(re.search(r"\b(?:messages?|msgs?)\b", words))
+    if messages or re.search(r"\b(?:commits?|committed|pushed|change[ds]?|history|activity|updates|contributors?)\b", words):
+        if messages:
+            paging["include_messages"] = True
+            singular = re.search(r"\b(?:message|msg)\b", words)
+        else:
+            singular = re.search(r"\b(?:(?:last|latest|newest) (?:git )?commit|(?:committed|pushed) last)\b", words)
+        if not count and singular:
             paging["limit"] = 1
         return "recent_commits", {"ref": ref, **paging}
     if re.search(r"\b(?:overview|about|stars?|forks?|language|branch|visibility|repository|repo|project|details|description|owner)\b", words):

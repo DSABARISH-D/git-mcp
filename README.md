@@ -4,22 +4,47 @@
 
 **Ask what changed in a GitHub repository, inspect the code and get links to the exact revision.**
 
-Git MCP is a local [Model Context Protocol](https://modelcontextprotocol.io/) server.
-Use the built-in chat in your browser or connect an MCP client. Eight read-only
-tools return repository details and GitHub links. A stand-up prompt helps an AI
-assistant summarize the results.
+[**Open the live chat**](https://git-mcp-sabarish.vercel.app/) · No installation or sign-in required.
 
-Ask **“What changed recently?”** to see the latest commits. Then ask
-**“List files in git_mcp”** and select `server.py` to read it at the same
-revision as the directory listing.
+Select **Show the last 3 commit messages**. Open a result to check the message
+on GitHub. Then ask **“List files in git_mcp”** and select `server.py` to read
+it at the same revision as the directory listing.
+
+The website and local clients use the same Python
+[Model Context Protocol](https://modelcontextprotocol.io/) server. It provides
+eight read-only tools and a stand-up prompt for MCP clients.
 
 [Repository chat](#chat-with-github) · [Two-minute demo](#two-minute-demo) · [Live GitHub](#query-github) · [Tool reference](#available-tools) · [Architecture](#architecture) · [Tests](#automated-checks)
 
 ## Chat with GitHub
 
+The [public chat](https://git-mcp-sabarish.vercel.app/) starts on
+`DSABARISH-D/git-mcp`. Click the repository name to try another public
+GitHub URL or the fictional campus library. Select a branch or paste a
+commit ID under the message box to change the revision for code and commits.
+
 ![Git MCP chat with a repository selector, a question box and shortcuts for commits, pull requests, files and a stand-up](docs/chat.png)
 
 [See a branch comparison in the offline demo](docs/comparison.png) · [View the mobile layout](docs/mobile.png)
+
+| Ask in the chat | What you can do next |
+| --- | --- |
+| Show the last 3 commit messages | Read the author, date and up to 2,000 characters per message. Follow the link for the full commit. |
+| What is this repository about? | Check the language, default branch, stars and forks. |
+| Show the last 5 commits | Open a commit on GitHub or type “more” if another page exists. |
+| List files in git_mcp | Click a file to preview it at the same revision. |
+| Read README.md | Copy the preview or follow the source link. |
+| Show open issues | Switch to pull requests and check draft labels. |
+| Give me a stand-up | Review the last 48 hours of commits and current open work. |
+| Compare main and review | In the sample repository, click the modified test to inspect its new import. |
+
+**Public demo limits.** The hosted server processes each question and reads
+public repositories without a token. The chat uses question matching to
+choose a tool and displays the GitHub records directly. Chat history stays
+in the browser tab and clears on reload. Never enter secrets. If GitHub
+limits requests, use **Try sample** to explore the fictional repository.
+
+### Run the chat locally
 
 **Windows** — Install Python 3.11 or newer. [Download the project](https://github.com/DSABARISH-D/git-mcp/archive/refs/heads/main.zip),
 extract the ZIP, then double-click `start-chat.cmd` inside the extracted folder.
@@ -30,23 +55,7 @@ Keep the terminal open while chatting. Press Ctrl+C in that terminal to stop.
 The app opens [127.0.0.1:8765](http://127.0.0.1:8765/) in your browser.
 Use `--port 8766` if the port is busy or `--no-browser` to open it yourself.
 
-Start with **What changed recently?** The default repository is
-`DSABARISH-D/git-mcp`. Click the repository name to choose another public
-GitHub URL or try the fictional campus library. Select a branch or paste a
-commit ID under the message box to change the revision for code and commits.
-
-| Ask in the chat | What you can do next |
-| --- | --- |
-| What is this repository about? | Check the language, default branch, stars and forks. |
-| Show the last 5 commits | Open a commit on GitHub or type “more” if another page exists. |
-| List files in git_mcp | Click a file to preview it at the same revision. |
-| Read README.md | Copy the preview or follow the source link. |
-| Show open issues | Switch to pull requests and check draft labels. |
-| Give me a stand-up | Review the last 48 hours of commits and current open work. |
-| Compare main and review | In the sample repository, click the modified test to inspect its new import. |
-
-**Privacy and limits.** The web app listens on this computer only. Chat history
-stays in the open tab and clears on reload. Public queries need no token.
+The local launcher listens on this computer only.
 Setting `GIT_MCP_REPO` or `GIT_MCP_TOKEN` at launch locks the app to one repository.
 Keep any token in the server environment. Never paste it into chat.
 Use `python -m git_mcp.chat --demo` to force offline mode.
@@ -260,7 +269,7 @@ Only use a client you trust with the returned data.
 | Tool | Inputs | Result |
 | --- | --- | --- |
 | `repository_overview` | None | Default branch, visibility, language, description, stars, forks, last push and link |
-| `recent_commits` | Optional `ref` (branch or SHA), `limit` (1–20, default 5), `page` (default 1) | Commit subjects, authors, dates, full SHAs, links and `next_page` |
+| `recent_commits` | Optional `ref` (branch or SHA), `limit` (1–20, default 5), `page` (default 1), `include_messages` (default false) | Subjects, authors, dates, full SHAs, links and `next_page`. With messages enabled, check `message_truncated` for previews over 2,000 characters. |
 | `list_directory` | Optional `path` (root by default), `ref`, `limit` (1–100, default 30), `offset` (default 0) | Directories first, entry kinds, sizes, SHAs, directory link and `next_offset` |
 | `preview_file` | Required `path`, optional `ref`, `max_chars` (1–8,000, default 2,000) | UTF-8 text, byte size, file SHA, commit SHA, permanent link and `truncated` |
 | `list_open_issues` | Optional `limit` (1–20, default 5), `page` (default 1) | Open issue numbers, titles, labels, update times, links and `next_page` |
@@ -368,13 +377,14 @@ Use `python -m git_mcp.demo` for human-readable output.
 ## Architecture
 
 The CLI and editor clients use standard input and output. The browser
-talks to a local Python app that opens an in-memory MCP session for each question.
+talks to a Python app that opens an in-memory MCP session for each question.
 Both clients use the same read-only tools.
 
 ```mermaid
 flowchart TD
     Client["Demo CLI or MCP client"] <-->|"stdio"| Server["Python FastMCP server"]
-    Chat["Local browser chat"] <-->|"Local API and in-memory MCP"| Server
+    Chat["Browser chat"] <-->|"HTTP"| App["Hosted or local Python app"]
+    App <-->|"In-memory MCP"| Server
     Server --> Tools["Browsing, triage and comparison"]
     Server --> Briefing["Project briefing and stand-up prompt"]
     Tools --> Adapter["GitHub client"]
@@ -384,7 +394,8 @@ flowchart TD
 ```
 
 - [Server](git_mcp/server.py) registers tools and the stand-up prompt with the Python MCP SDK and validates inputs.
-- [Chat](git_mcp/chat.py) serves the [browser interface](git_mcp/web) locally. The browser sends a question or file selection. Python chooses the tool and keeps credentials out of the page.
+- [Chat](git_mcp/chat.py) serves the [browser interface](git_mcp/web). The browser sends a question or file selection. Python chooses the tool and keeps credentials out of the page.
+- [Public entry point](git_mcp/hosted.py) runs on Vercel. The [project configuration](pyproject.toml) points to the ASGI app. It accepts questions from the same HTTPS origin on assigned domains and ignores local credentials and Ollama settings.
 - [GitHub client](git_mcp/github.py) makes GET requests to a fixed API host with a timeout. It does not follow redirects or send raw error bodies to the assistant.
 - [Result models](git_mcp/models.py) define the fields clients can see. Tool callers cannot choose a new repository or supply credentials.
 - [Repository browser](git_mcp/contents.py) resolves the ref once and follows Git tree IDs. Each nested directory takes one additional API request. Only a preview downloads a file blob.
@@ -418,7 +429,8 @@ pushed commit and checks triage, the briefing and the comparison with the
 previous commit when available.
 
 The [chat tests](tests/test_chat.py) cover all eight tools, source selection,
-input checks and model fallback. A separate [Chrome check](tests/browser_chat.py)
+input checks and model fallback. [Hosted tests](tests/test_hosted.py) check
+origin restrictions, anonymous reads and commit message limits. A separate [Chrome check](tests/browser_chat.py)
 uses the offline sample to test desktop and mobile layouts, navigation and errors.
 
 The [HTTP tests](tests/test_github.py) cover request construction, pagination,

@@ -28,6 +28,8 @@ class Commit(BaseModel):
     author: str
     committed_at: datetime | None
     url: str
+    message: str | None = None
+    message_truncated: bool = False
 
 
 class RepositoryPage(RepositoryResult):

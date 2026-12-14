@@ -88,6 +88,7 @@ aside {
 nav { display: grid; gap: 3px; }
 .nav-link, .hist { display: flex; width: 100%; align-items: center; justify-content: start; gap: 12px; padding: 11px 12px; color: var(--text); font-weight: 500; font-size: 14px; text-align: left; }
 .nav-link .icon, .hist .icon { color: var(--muted); }
+#source { border-radius: 9px; }
 .nav-link:hover .icon { color: var(--accent); }
 #shortcuts { border-bottom: 1px solid var(--line); padding-bottom: 20px; }
 #shortcuts + h2 { margin-top: 24px; }
@@ -162,6 +163,7 @@ a.row:hover, button.row:hover { background: var(--side); text-decoration: none; 
 .row .icon { color: var(--accent); }
 .row .small { margin-left: auto; color: var(--soft); }
 .row strong { color: var(--ink); font-weight: 550; }
+.message-body { margin: 6px 0; white-space: pre-wrap; line-height: 1.5; font-size: 13px; }
 .row .meta, .meta { color: var(--muted); font-size: 12.5px; font-weight: 400; }
 .row div { min-width: 0; }
 .row .meta { margin-top: 2px; }

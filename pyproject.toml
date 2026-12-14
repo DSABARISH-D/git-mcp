@@ -24,6 +24,9 @@ git-mcp-chat = "git_mcp.chat:main"
 [project.urls]
 Repository = "https://github.com/DSABARISH-D/git-mcp"
 
+[tool.vercel]
+entrypoint = "git_mcp.hosted:app"
+
 [tool.setuptools]
 packages = ["git_mcp"]
 

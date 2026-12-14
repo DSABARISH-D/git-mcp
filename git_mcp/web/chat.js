@@ -155,12 +155,15 @@ function setting(isRepo) {
 function help() {
   const body = dialog("Help & examples");
   body.append(element("p", "", "This is a read-only chat. It uses Git MCP tools to answer common questions. Chats stay in this tab until you reload it."));
+  if (config.hosted) {
+    body.append(element("p", "", "Questions go to the public Git MCP server. It reads public GitHub data without signing in. Never paste tokens or private information."));
+  }
   body.append(element("p", "", current.demo ? "The campus library is a fictional example. No requests go to GitHub." :
     "Select a folder to browse it or a file to read it. Open the source links to check results on GitHub."));
   if (config.model && !current.demo) {
     body.append(element("p", "", "Ollama will receive the question and retrieved facts for a summary using " + config.model + "."));
   }
-  const examples = ["Show the last 3 commits", "List files in " + (current.demo ? "src" : "tests"),
+  const examples = ["Show the last 3 commit messages", "List files in " + (current.demo ? "src" : "tests"),
     "Preview README.md", "Show open issues", "Give me a stand-up"];
   if (current.demo) examples.push("Compare main and review");
   else body.append(element("p", "", "For a comparison, type “Compare main and feature” with your branch names."));
@@ -189,6 +192,8 @@ function row(symbol, title, meta, options = {}) {
   const item = options.link || (options.click ? button("row", "", options.click) : element("div", "row"));
   const details = element("div");
   details.append(element("strong", "", title));
+  if (options.body) details.append(element("div", "message-body", options.body));
+  if (options.truncated) details.append(element("div", "meta", "Message shortened · Open the commit to read more"));
   if (meta) details.append(element("div", "meta", meta));
   item.append(icon(symbol), details);
   if (options.tag) item.append(options.tag);
@@ -207,7 +212,10 @@ function showItems(parent, data, items, kind) {
     const options = {link: link(item.url, data, "row")};
     if (kind === "commit") {
       const meta = [item.sha.slice(0,7), item.author, date(item.committed_at)].filter(Boolean).join(" · ");
-      list.append(row(kind, item.subject || "Untitled commit", meta, options));
+      const [title, ...body] = (item.message ?? item.subject).split("\n");
+      options.body = body.join("\n").trim();
+      options.truncated = item.message_truncated;
+      list.append(row(kind, title || "Untitled commit", meta, options));
     } else {
       const meta = ["#" + item.number, date(item.updated_at), ...item.labels].filter(Boolean).join(" · ");
       if (kind === "pull") options.tag = item.draft == null ? tag("Draft unknown") :
@@ -259,7 +267,8 @@ function renderResult(parent, turn) {
       const issues = tool === "list_open_issues";
       const kind = commits ? "commit" : issues ? "issue" : "pull";
       const items = d.commits || d.issues || d.pull_requests;
-      const noun = commits ? "commit" : issues ? "open issue" : "open pull request";
+      const noun = commits ? (items[0]?.message != null ? "commit message" : "commit") :
+        issues ? "open issue" : "open pull request";
       if (items.length) {
         say("Showing " + plural(items.length, noun) + (commits ? " on " + ref : " by latest update") +
           (d.page > 1 ? " · Page " + d.page : "") + ".");
@@ -444,7 +453,9 @@ async function ask(label, options = {}) {
     if (response.ok) turn.result = answer;
     else turn.error = answer.error || "Could not retrieve that information.";
   } catch (error) {
-    turn.error = error.name === "AbortError" ? "Request stopped." : "Cannot reach the local chat server. Check the terminal and try again.";
+    turn.error = error.name === "AbortError" ? "Request stopped." :
+      config.hosted ? "Cannot reach the chat server. Please try again." :
+        "Cannot reach the local chat server. Check the terminal and try again.";
   } finally {
     chat.pending = null;
     if (current === chat) draw();
@@ -466,6 +477,12 @@ async function init() {
   const response = await fetch("/config");
   if (!response.ok) throw new Error();
   config = await response.json();
+  if (config.hosted) {
+    $("source").hidden = false;
+    $("intro").querySelector("p").textContent = "Explore public GitHub projects with eight read-only MCP tools.";
+    suggestions[0] = ["commit", "Show the last 3 commit messages", "blue"];
+    suggestions[1] = ["folder", "List files", "purple"];
+  }
   $("repo").onclick = () => setting(true);
   $("ref").onclick = () => setting(false);
   $("new").onclick = () => { newChat(); $("question").focus(); };
@@ -502,5 +519,5 @@ async function init() {
 }
 
 init().catch(() => {
-  $("intro").querySelector("p").textContent = "Unable to connect. Use the local address shown in your terminal.";
+  $("intro").querySelector("p").textContent = "Unable to connect to Git MCP. Refresh this page to try again.";
 });

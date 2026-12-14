@@ -53,6 +53,8 @@ class GitHubTests(unittest.IsolatedAsyncioTestCase):
             result = await gh.recent_commits("feat/a&b", 1, 2)
         self.assertEqual(result.next_page, 3)
         self.assertEqual(result.commits[0].subject, "Include due dates")
+        self.assertIsNone(result.commits[0].message)
+        self.assertNotIn("Details stay on GitHub.", result.model_dump_json())
         self.assertEqual(result.commits[0].author, "Dev")
         self.assertEqual(result.commits[0].url, "https://github.com/team/project/commit/" + "d" * 40)
         self.assertNotIn("private@example.org", result.model_dump_json())

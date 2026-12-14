@@ -1,4 +1,4 @@
-"""A loopback-only browser client for Git MCP. Run with python -m git_mcp.chat."""
+"""Git MCP browser app. The command-line launcher always binds to loopback."""
 
 import argparse
 import asyncio
@@ -73,15 +73,20 @@ def create_app(
     repository: str | None = None, token: str | None = None, *, demo: bool = False,
     model: str | None = None, port: int = 8765, open_browser: bool = False,
     transport: httpx.AsyncBaseTransport | None = None,
+    public_hosts: frozenset[str] | None = None,
 ) -> Starlette:
     """Anonymous chats may select public repositories. A configured server stays pinned."""
+    hosted = public_hosts is not None
+    if hosted and (token or repository or model or demo or open_browser):
+        raise ValueError("Public chat only supports anonymous GitHub access and built-in samples.")
     default = DEMO_REPO if demo else validate_repository(repository or DEFAULT_REPOSITORY)
     fixed = bool(demo or repository or token)
     if demo:
         model, token = None, None
     if token and (not token.isascii() or not token.isprintable() or " " in token):
         raise ValueError("GIT_MCP_TOKEN contains invalid characters.")
-    hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+    hosts = public_hosts if hosted else {f"127.0.0.1:{port}", f"localhost:{port}"}
+    scheme = "https" if hosted else "http"
     slots = asyncio.Semaphore(4)
 
     @asynccontextmanager
@@ -93,19 +98,19 @@ def create_app(
 
     async def asset(request: Request):
         if request.headers.get("host") not in hosts:
-            return error("Use the local address printed at startup.", 403)
+            return error("Open the chat at its configured address.", 403)
         name = request.url.path.lstrip("/") or "index.html"
         if name == "config":
             return JSONResponse({
                 "repository": default, "demo": demo, "fixed": fixed,
-                "sample": DEMO_REPO, "model": model,
+                "sample": DEMO_REPO, "model": model, "hosted": hosted,
             }, headers=SECURITY_HEADERS)
         return FileResponse(WEB / name, media_type=MEDIA_TYPES[name], headers=SECURITY_HEADERS)
 
     async def ask(request: Request):
         host = request.headers.get("host")
-        if host not in hosts or request.headers.get("origin") != f"http://{host}":
-            return error("Open the chat from its local address.", 403)
+        if host not in hosts or request.headers.get("origin") != f"{scheme}://{host}":
+            return error("Open the chat at its configured address.", 403)
         if request.headers.get("content-type", "").split(";")[0].strip() != "application/json":
             return error("Expected a JSON question.", 415)
         body = bytearray()
@@ -140,7 +145,7 @@ def create_app(
         except TimeoutError:
             return error("The request timed out. Please try again.", 504)
         except Exception:
-            return error("The local MCP server could not complete this request.", 502)
+            return error("The MCP server could not complete this request.", 502)
         if result.isError:
             message = getattr(result.content[0], "text", "") if result.content else ""
             message = message.removeprefix(f"Error executing tool {tool}: ")

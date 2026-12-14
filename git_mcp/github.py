@@ -19,6 +19,7 @@ from .models import (
 
 DEFAULT_REPOSITORY = "DSABARISH-D/git-mcp"
 API_VERSION = "2026-03-10"
+MAX_MESSAGE_CHARS = 2000
 
 
 class GitHubError(Exception):
@@ -164,6 +165,7 @@ class GitHub:
     async def recent_commits(
         self, ref: str | None, limit: int, page: int, *,
         since: str | None = None, until: str | None = None,
+        include_messages: bool = False,
     ) -> CommitPage:
         data, next_page = await self._commit_list(ref, limit, page, since=since, until=until)
         try:
@@ -173,19 +175,22 @@ class GitHub:
                 ref=ref,
                 page=page,
                 next_page=next_page,
-                commits=[self._commit(item) for item in data],
+                commits=[self._commit(item, include_messages) for item in data],
             )
         except (ValueError, KeyError, TypeError, AttributeError):
             raise GitHubError("GitHub returned invalid commit data.") from None
 
-    def _commit(self, item: dict) -> Commit:
+    def _commit(self, item: dict, include_messages: bool = False) -> Commit:
         details = item["commit"]
+        message = details["message"]
         author = details.get("author") or {}
         login = (item.get("author") or {}).get("login")
         sha = checked_sha(item["sha"])
         return Commit(
             sha=sha,
-            subject=details["message"].partition("\n")[0].strip()[:200],
+            subject=message.partition("\n")[0].strip()[:200],
+            message=message[:MAX_MESSAGE_CHARS] if include_messages else None,
+            message_truncated=include_messages and len(message) > MAX_MESSAGE_CHARS,
             author=login or author.get("name") or "Unknown",
             committed_at=(details.get("committer") or {}).get("date"),
             url=f"https://github.com/{self.repository}/commit/{sha}",
