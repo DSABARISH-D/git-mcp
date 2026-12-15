@@ -1,12 +1,12 @@
 # Git MCP
 
+**Live demo** <https://git-mcp-sabarish.vercel.app/>
+
 [![Test Git MCP](https://github.com/DSABARISH-D/git-mcp/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/DSABARISH-D/git-mcp/actions/workflows/tests.yml)
 
 Git MCP lets a recruiter ask about Sabarish’s public GitHub projects in one conversation. It reads project documentation, checks commit totals and links each answer to GitHub so a reader can verify it.
 
 The web app connects a JavaScript chat interface to a Python Model Context Protocol (MCP) server. It retrieves public data from GitHub’s REST API. The hosted chat works without an AI subscription or GitHub sign-in.
-
-[**Open the live chat**](https://git-mcp-sabarish.vercel.app/)
 
 ## Features
 
